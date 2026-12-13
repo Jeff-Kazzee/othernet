@@ -99,6 +99,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
   '<div class="net-controls"><button type="button" id="net-ai" data-cmd="models"></button>'+
   btn('undo','Undo last change','rewind','net-undo')+
   btn('save','Save a private copy','book','net-save','Save')+
+  ctx.windowsDownload()+
   btn('menu','Othernet menu','menu','net-menu')+'</div>'+
   '<div role="status" class="net-status" hidden></div><section id="net-answer" aria-label="Model answer" tabindex="-1" hidden></section>'
  const $=s=>toolbar.querySelector(s),input=$('#address'),options=$('#net-options'),form=$('form')
@@ -409,6 +410,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
   showMenu(node,'<b>'+esc(displayName())+'</b>'+
    (canEdit?item('change','Change this page','change'):'')+
    item('new','Make something new','plus')+item('next','Surprise me','dice')+
+   ctx.windowsDownload()+
    (page?item('discussion','About & comments','heart'):'')+
    (page?.remix&&!page.sourceCode?link('/layout-remix/'+page.id,'Remix with layouts','fork'):'')+
    (entry&&!draft.sourceCode?link('/edit/'+entry.id,'Open layout editor','change'):'')+

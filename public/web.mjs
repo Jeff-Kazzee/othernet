@@ -31,6 +31,7 @@ const custom={
  expand:'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',
  user:'M17 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0M3 21q0-6 9-6t9 6',
  stop:'M5 5h14v14H5z',
+ download:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
  menu:'M3 6h18M3 12h18M3 18h18'
 }
 function icon(name,fill=false){
@@ -189,6 +190,10 @@ function stateFor(s){
  s.unavailable.push(...s.admin?.projects?.filter(p=>hidden.has(p.id)).map(p=>p.slug)||[])
  return s
 }
+function windowsDownload(){
+ if(!state.shared||!state.publicWeb)return ''
+ return '<a class="win-download" href="https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-x64.zip" target="_blank" rel="noopener noreferrer" aria-label="Download for Windows x64 (ZIP)" title="Download Othernet for Windows x64 · ZIP">'+icon('download')+'<span>Download for Windows</span></a>'
+}
 function makeContext(root){
  const conversation=crypto.randomUUID()
  const ctx={root,state,api,go,auth,toast,esc,icon,cover,projectCard,render,sheet,openMenu,closeMenu,playerUrl:state.playerUrl,
@@ -196,7 +201,7 @@ function makeContext(root){
   answerQuestion:(task,signal)=>promptModel({models:webModels,...task,request,sheet,api,purpose:'question',signal}),
   pause:()=>activePlayer?.pause(),
   shareProject:data=>shareProject(ctx,data),
-  models:showModels,canGenerate:()=>webWriter().provider!=='offline',
+  models:showModels,windowsDownload,canGenerate:()=>webWriter().provider!=='offline',
   writer:webWriter,webProfiles,setWebWriter,
   generate:(prompt,system)=>promptModel({models:webModels,prompt,system,request,sheet,api,conversation,purpose:'studio'}),
   canCastGenerate:()=>models.get('cast').provider!=='offline',
@@ -216,7 +221,7 @@ function top(){
  (state.locked?'':cmd('models','<span>Models</span>','models','soft nav-models'+(connected?' selected-model':''),connected?'Models · '+writer.label:'Models · Choose your AI'))+
  href('/make',icon('plus')+'Create','blue')+(me?cmd('account',esc(me.handle.slice(0,1).toUpperCase()),'','account','Account settings'):cmd('auth','Sign in','','soft'))+
  cmd('account','','menu','round nav-more','Open navigation')+'</div>','mast-in')
- $('foot').innerHTML=wrapper('<a href="#/" class="small-brand">Othernet</a>'+href('/rules','Community rules')+'<a href="/port.html">Port Echo simulator</a>'+cmd('models','Models','models','text-link')+(isStaff()?href('/admin','Admin'):state.setup?cmd('operator','Admin setup','','text-link'):'')+cmd('help','Help','help','text-link'),'footer-row')
+ $('foot').innerHTML=wrapper('<a href="#/" class="small-brand">Othernet</a>'+windowsDownload()+href('/rules','Community rules')+'<a href="/port.html">Port Echo simulator</a>'+cmd('models','Models','models','text-link')+(isStaff()?href('/admin','Admin'):state.setup?cmd('operator','Admin setup','','text-link'):'')+cmd('help','Help','help','text-link'),'footer-row')
 }
 async function manageDevices(){
  const expectedUserId=state.me?.id
@@ -673,6 +678,10 @@ document.addEventListener('click',e=>{
  if(b){e.preventDefault();dispatch(b).catch(e=>toast(e.message))}
  if(e.target.closest('.jump')){e.preventDefault();main.focus()}
  if(e.target.closest('a[href^="#/"]'))closeMenu()
+ if(e.target.closest('a.win-download')){
+  closeMenu()
+  toast('Extract the ZIP, then open Install Othernet.cmd. To play without installing, open Start Othernet.cmd.')
+ }
 })
 document.addEventListener('contextmenu',e=>{
  const card=e.target.closest('[data-project]')

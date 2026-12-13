@@ -1,12 +1,20 @@
 # Othernet
 
-[Open Othernet](https://othernet.jeffkazzee.dev/) · [Search Elsewhere](https://othernet.jeffkazzee.dev/#/find) · [Host your own community](docs/cloudflare.md)
+[Open Othernet](https://othernet.jeffkazzee.dev/) · [Download for Windows x64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-x64.zip) · [Search Elsewhere](https://othernet.jeffkazzee.dev/#/find) · [Host your own community](docs/cloudflare.md)
 
 Othernet is a simulated internet. Start on a working sequencer, follow a link to a skate park, or type a made-up address into the bar. With a model connected, search for “hotels on the moon” and choose a result. The model builds a whole site you can use, explore and change with another prompt.
 
 ### Try it online
 
 You can browse the built-in sites and approved projects without an account. To use AI, sign in or create a community account, open **Models**, choose a provider, enter your own limited API key and save a prompt model. The host processes your requests and key. Usage is billed by the provider. Each new search and each newly generated page uses a separate request.
+
+### Install on Windows
+
+1. [Download Othernet for Windows x64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-x64.zip) and choose **Extract All**. The ZIP includes Node.js.
+2. Open the extracted folder. Double-click **Install Othernet.cmd** to add Othernet to your Start menu, or **Start Othernet.cmd** to run it without installing. Neither option requires administrator access.
+3. Keep the server window open. If your browser does not open, visit [http://127.0.0.1:4497/](http://127.0.0.1:4497/). Press **Ctrl+C** in the server window to stop Othernet.
+
+See [release notes and checksums](https://github.com/Jeff-Kazzee/othernet/releases/latest) or [installation and updates](docs/install.md).
 
 ### Run your own copy
 
