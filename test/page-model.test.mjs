@@ -37,9 +37,10 @@ test('the special .echo routing stays scoped to valid Othernet names',()=>{
  assert.equal(parseAddress('HTTPS://TEA-GARDEN.echo/About').echo,'tea-garden')
  for(const invalid of ['echo','a.echo.example','a.echo:8080','user@a.echo','../a.echo','Make a page','a-.echo','a'.repeat(49)+'.echo'])assert.ok(!parseAddress(invalid)?.echo)
 })
-test('only opted-in ChatGPT navigation skips review for URLs and clicked links',async()=>{
+test('ChatGPT and API navigation require independent opt-ins and never skip edit review',async()=>{
  const direct={provider:'codex',access:'oauth',browse:true,label:'plan'}
- for(const [config,navigation,expected] of [[direct,true,0],[direct,false,1],[{...direct,browse:false},true,1],[{...direct,access:'api'},true,1]]){
+ const api={provider:'oa',access:'api',apiBrowse:true}
+ for(const [config,navigation,expected] of [[direct,true,0],[direct,false,1],[{...direct,browse:false},true,1],[{...direct,access:'api'},true,1],[api,true,0],[api,false,1],[{...api,apiBrowse:false},true,1]]){
   let reviews=0
   const reply=await promptModel({...pageTask('Invent a radio'),navigation,purpose:'page',
    models:{get:()=>config,requireAccess:async()=>{}},api:async()=>{},sheet:async()=>{reviews++;return true},request:async()=>({text:'ok'})})

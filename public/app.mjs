@@ -43,9 +43,10 @@ function flash(msg,ms=4100){
 }
 function warn(e){play(false);if(e?.name!=='AbortError')flash(e.message||String(e),7500)}
 async function request(path,data,signal){
+ if(path==='/api/complete')data={...data,expectedUserId:modelContext?.userId||''}
  const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-othernet':'1'},body:JSON.stringify(data),signal})
  const result=await r.json()
- if(!r.ok)throw Error(result.error||'Request failed.')
+ if(!r.ok)throw Object.assign(Error(result.error||'Request failed.'),{status:r.status,code:result.code})
  return result
 }
 function configLabel(cfg){

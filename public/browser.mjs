@@ -37,7 +37,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
  const me=state.me?.id
  const finding=route==='find'
  const record=finding&&parts[0]?loadSearch(me,parts[0]):null
- let finder,retryTarget
+ let finder,retryTarget,recovery
  const world=route==='go'?worlds.find(w=>w.slug===parts[0]):undefined
  let tab=route==='tab'?recover(parts[0],me):null
  const expired=(route==='tab'&&!tab)||(route==='go'&&!world)
@@ -144,7 +144,10 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
   $('#net-ai').title=name
   $('#net-ai').setAttribute('aria-label','Models · '+name)
   if(!options.hidden)suggest()
-  if(online&&$('.net-status [data-live=connect]'))status('Model connected. Your prompt is ready.','retry','Continue')
+  if(online&&$('.net-status [data-live=connect]'))ready()
+ }
+ function ready(){
+  status('Your prompt is ready.','retry','Continue',ctx.writer().label+' · Uses your provider account')
  }
  function header(){
   document.title=draft.title+' · Othernet'
@@ -214,6 +217,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
      if(busy)return
      resetMode();input.value=value;run(false,{search:true})
     },
+    changed:()=>{if(!busy){input.value='';retryTarget=recovery=undefined;status()}},
     pick:item=>{
      if(busy)return
      const target=parseAddress(item.address)
@@ -243,7 +247,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
  function hideSuggestions(){options.hidden=true}
  input.addEventListener('focus',suggest)
  input.addEventListener('input',()=>{
-  if(!busy&&$('.net-status [data-live=retry]')){retryTarget=undefined;status()}
+  if(!busy){retryTarget=recovery=undefined;status()}
   suggest()
  })
  form.addEventListener('keydown',e=>{
@@ -274,7 +278,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
  }
  async function persist(t){
   if(!me||!t.dirty)return
-  const response=await api('save',{id:t.projectId,rev:t.rev,draft:current(t),source:t.projectId?undefined:t.source,checkpoint:true})
+  const response=await api('save',{expectedOwner:me,id:t.projectId,rev:t.rev,draft:current(t),source:t.projectId?undefined:t.source,checkpoint:true})
   t.projectId=response.id;t.rev=response.rev;t.dirty=false;t.owner=me
   if(response.conflict)t.message='Edited elsewhere. Your changes are in a new copy.'
   remember(t)
@@ -319,6 +323,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
    if(mode==='search')return go('/find')
    input.focus();suggest();return
   }
+  recovery=undefined
   retryTarget=clicked&&{q,clicked}
   const address=clicked?.search?null:clicked?.target||parseAddress(q,/^\//.test(q)?addressFor(draft)?.url:undefined)
   if(address?.host==='elsewhere.search')return go('/find')
@@ -402,6 +407,8 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
   }catch(e){
    if(!disposed){
     if(signal.aborted||e.message==='Generation canceled.')status()
+    else if(e.code==='session')status(e.message,'signin','Sign in')
+    else if(['credential','permission','limit'].includes(e.code))status(e.message,'connect','Edit connection')
     else status(e.message,'retry','Retry')
    }
   }finally{controller=null;setBusy(false)}
@@ -420,7 +427,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
    (tab?.index?item('undo','Undo','rewind'):'')+(tab&&tab.index<tab.entries.length-1?item('redo','Redo','arrow'):'')+
    (draft.sourceCode&&canEdit?item('save','Save a private copy','book')+item('share',state.personal?'Share online':'Submit for review','globe'):'')+
    link('/find','Elsewhere search','search')+item('tabs','Recent pages','history')+link('/mine',state.personal?'My internet':'My projects','book')+
-   link('/discover','Community directory','compass')+item('connect','Models','models')+
+   link('/discover','Community directory','compass')+item('connect','Models','models')+item('usage','AI usage','history')+
    item('hide','Hide address bar','expand')+link('/templates','Layout editor','screen')+
    '<button data-cmd="account">'+icon('user')+(me?esc('@'+state.me.handle):'Account & settings')+'</button>')
  }
@@ -449,7 +456,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
     const copy=cleanDraft({...draft,title:raw.title,description:raw.description,slug:raw.slug,comments:!!raw.comments,remix:!!raw.remix,promote:!!raw.promote,
      pages:[{title:raw.title,body:raw.description}]})
     const t=tab||{entries:[{draft:copy}],index:0,source:remixing()?page.id:undefined,projectId,rev:entry?.rev}
-    const data=await api('save',{id:t.projectId,rev:t.rev,draft:copy,source:t.projectId?undefined:t.source,checkpoint:true})
+    const data=await api('save',{expectedOwner:me,id:t.projectId,rev:t.rev,draft:copy,source:t.projectId?undefined:t.source,checkpoint:true})
     if(tab){tab.projectId=data.id;tab.rev=data.rev;tab.entries[tab.index].draft=draft=copy;tab.dirty=false;remember(tab);header()}
     await api('submit',{id:data.id,rev:data.rev,rights:true})
     return data
@@ -484,7 +491,9 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
     }
     case 'fix':return focusBar('edit','Fix this runtime error and preserve the rest of the page. '+hadError)
     case 'connect':return ctx.models()
-    case 'dismiss':return status()
+    case 'usage':return ctx.showUsage()
+    case 'signin':return ctx.auth()
+    case 'dismiss':recovery=undefined;return status()
     case 'retry':return run(false,retryTarget?.q===input.value.trim()?retryTarget?.clicked:undefined)
     case 'next':{
      const pool=visits.filter(w=>w.slug!==draft.slug&&(/\/go\//.test(w.url)||w.url.startsWith('/p/')&&w.promote))
@@ -534,7 +543,7 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
   }catch(e){if(!disposed)status(e.message)}
   finally{if(!controller)setBusy(false)}
  }
- return ()=>{
+ function teardown(){
   disposed=true;clearInterval(elapsed);controller?.abort();player?.destroy();finder?.destroy();detach?.()
   root.removeEventListener('modelchange',modelChanged)
   document.removeEventListener('pointerdown',outside)
@@ -542,4 +551,29 @@ export function mountBrowser(ctx,{route,parts,page,entry,attach}){
   document.body.classList.remove('net-open','net-hidden','on-site')
   toolbar.remove();restoreBar.remove()
  }
+ // Keep a draft only in this view. A successful sign-in may restore it once,
+ // but never submits a request or carries a draft into a different account.
+ teardown.pending=()=>{
+  if(recovery)return recovery
+  const query=finder?.query()
+  if(busy||(!input.value.trim()&&!query?.trim()))return
+  return {owner:me,value:input.value,query,mode,explicitMode,aboutPage,retryTarget,
+   submitted:!!$('.net-status [data-live=connect],.net-status [data-live=signin],.net-status [data-live=retry]')}
+ }
+ teardown.expired=pending=>{
+  recovery=pending
+  status('Session ended. Sign in to recover your prompt.','signin','Sign in')
+ }
+ teardown.resume=pending=>{
+  if(disposed||expired||pending.owner&&pending.owner!==me)return
+  ;({mode,explicitMode,aboutPage,retryTarget}=pending)
+  input.value=pending.value
+  finder?.restore(pending.query)
+  header()
+  if(pending.submitted&&input.value.trim()){
+   if(ctx.canGenerate())ready()
+   else status('Choose a model to continue with your prompt.','connect','Connect AI')
+  }
+ }
+ return teardown
 }

@@ -108,23 +108,27 @@ function httpError(status, listing) {
   return 'The provider returned HTTP ' + status + '. Check the endpoint and model before retrying.';
 }
 
-async function request(config, signal, payload) {
+async function request(config, signal, payload, checkRouterKey = false) {
   const listing = payload === undefined;
   const dest = resolve(config, listing);
+  // OpenRouter's model catalog is public. Only an explicit key check may
+  // send credentials to its separate, fixed key metadata endpoint.
+  if (checkRouterKey) dest.url = new URL('https://openrouter.ai/api/v1/key');
   const opts = {
     method: listing ? 'GET' : 'POST',
-    headers: headers(config, dest, listing),
+    headers: headers(config, dest, listing && !checkRouterKey),
     redirect: 'manual',
-    signal: AbortSignal.any([AbortSignal.timeout(listing ? 20000 : 90000), ...(signal ? [signal] : [])]),
+    signal: AbortSignal.any([AbortSignal.timeout(listing ? 20000 : signal ? 180000 : 90000), ...(signal ? [signal] : [])]),
   };
   if (!listing) opts.body = JSON.stringify(payload);
   // Never include provider response bodies, client errors or abort reasons in errors.
-  let message;
+  let message,code;
   try {
     opts.signal.throwIfAborted();
     const res = await fetch(dest.url.href, opts);
     if (!res.ok) {
       message = httpError(res.status, listing);
+      code = ({401:'credential',403:'permission',402:'limit',429:'limit'})[res.status];
       await res.body?.cancel();
     } else {
       const chunks = [];
@@ -153,10 +157,18 @@ async function request(config, signal, payload) {
     if (signal?.aborted) throw new Error('Request canceled. No retry was made.');
     if (opts.signal.aborted) throw new Error('The provider timed out. Usage is unknown. No retry was made.');
   }
-  throw new Error(message || 'Could not reach the model provider. Check its address and connection.');
+  throw Object.assign(new Error(message || 'Could not reach the model provider. Check its address and connection.'),{code});
 }
 
-export async function models(config, { signal } = {}) {
+export async function models(config, { signal, verifyKey = false } = {}) {
+  if (verifyKey && config.provider === 'or') {
+    const result = await request(config, signal, undefined, true);
+    if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data))
+      throw Error('OpenRouter could not confirm this key.');
+    if (result.data.is_management_key === true || result.data.is_provisioning_key === true)
+      throw Object.assign(Error('Use a regular OpenRouter API key for generation.'),{code:'credential'});
+    return []; // Never return metadata, key fragments or account information.
+  }
   const data = await request(config, signal);
   const entries = Array.isArray(data) ? data : data.data ?? data.models;
   if (!Array.isArray(entries)) throw new Error('Model discovery unavailable. Enter a model ID manually.');

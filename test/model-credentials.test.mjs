@@ -53,8 +53,9 @@ function origin(t,{locks=true}={}){
     t.after(()=>descriptor?Object.defineProperty(globalThis,name,descriptor):Reflect.deleteProperty(globalThis,name))
   }
   t.mock.method(globalThis,'setInterval',()=>{})
-  async function request(path,{key,remember,config,expectedUserId}){
-    if(path==='/api/models')return {models:['deepseek-flash']}
+  async function request(path,{key,remember,config,expectedUserId,verifyKey}){
+    if(path==='/api/models'&&verifyKey&&server.reject)throw Object.assign(Error('Model list unavailable.'),{code:server.reject})
+    if(path==='/api/models')return {models:[config.model]}
     assert.equal(expectedUserId,'one')
     const device=server.device,record=records.get(config.keyId)
     await flush()
@@ -90,6 +91,35 @@ function origin(t,{locks=true}={}){
   }
   return server
 }
+
+test('provider rejections cannot overwrite or promote a remembered key, even on repeated saves',async t=>{
+  const server=origin(t)
+  const first=server.tab()
+  first.setup('fixture-good')
+  await first.save()
+  const old=first.models.get('human').keyId
+  const second=server.tab()
+  second.type('human-secret','fixture-rejected')
+  second.consent('human')
+  server.reject='credential'
+  for(let i=0;i<2;i++){
+    await second.save()
+    assert.match(second.error(),/rejected this API key/)
+    assert.equal(second.models.get('human').keyId,old)
+    assert.deepEqual(server.promotions,['fixture-good'])
+  }
+})
+
+test('a restricted model list needs an explicit second save to retain the unverified credential',async t=>{
+  const server=origin(t),a=server.tab()
+  server.reject='permission'
+  a.setup('fixture-restricted')
+  await a.save()
+  assert.match(a.error(),/unverified/)
+  assert.deepEqual(server.promotions,[])
+  await a.save()
+  assert.deepEqual(server.promotions,['fixture-restricted'])
+})
 
 test('copying Prompt then typing a temporary Character key cannot transfer consent',async t=>{
   const {tab,records,promotions,store}=origin(t)

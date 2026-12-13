@@ -16,9 +16,14 @@ const options = convertV4MiniflareOptions({
   durableObjects:{COMMUNITY:{className:'Community',useSQLite:true}},
   outboundService:async request=>{
     assert.equal(new URL(request.url).origin,'https://api.openai.com')
+    if(request.method==='GET'){
+      if(request.headers.get('authorization')==='Bearer fixture-rejected')return new Response('private',{status:401})
+      assert.equal(request.headers.get('authorization'),'Bearer fixture-only')
+      return Response.json({data:[{id:'fixture'}]})
+    }
     assert.equal(request.headers.get('authorization'),'Bearer fixture-only')
     calls++
-    return Response.json({output_text:'moonlight'})
+    return Response.json({output_text:'moonlight',usage:{input_tokens:9,output_tokens:3,total_tokens:12}})
   }
 })
 const worker = new Miniflare(options)
@@ -77,10 +82,18 @@ try {
   const profile={handle:'luna_member',password}
   const account=await member('register',{...profile,join:true,agree:true,role:'admin',staySignedIn:true})
   assert.equal(account.me.role,'member')
+  assert.equal((await member('revision')).userId,account.me.id)
+  assert.equal((await guest('revision')).userId,'')
+  assert.equal((await guest('/api/key/status',{config},403)).code,'session')
   assert.equal(member.lifetime(signInCookie),30*86400)
   await member('/api/key',{config:{...config,baseUrl:'https://example.com'},key:'fixture-only'},403)
   const {keyId}=await member('/api/key',{config,key:'fixture-only'})
   config.keyId=keyId
+  assert.deepEqual((await member('/api/models',{config,verifyKey:true})).models,['fixture'])
+  const rejected=await member('/api/key',{config,key:'fixture-rejected'})
+  const invalid=await member('/api/models',{config:{...config,keyId:rejected.keyId},verifyKey:true},400)
+  assert.equal(invalid.code,'credential')
+  assert(!invalid.error.includes('private'))
   assert.equal(member.lifetime(deviceCookie),undefined)
   assert((await member('/api/key/status',{config})).valid)
   assert.equal((await operator('register',{handle:'luna_owner',password,code})).me.role,'admin')
@@ -88,11 +101,16 @@ try {
   const invite=await operator('invite',{role:'moderator'})
   assert.equal((await reviewer('register',{handle:'luna_review',password,code:invite.code})).me.role,'moderator')
   const task={id:randomUUID(),config,prompt:'Moon hotels',system:'Write a page.',purpose:'page',maxTokens:8192}
-  assert.equal((await member('/api/complete',task)).text,'moonlight')
+  assert.equal((await member('/api/complete',{...task,expectedUserId:'stale'},403)).code,'account')
+  const reply=await member('/api/complete',{...task,expectedUserId:account.me.id})
+  assert.equal(reply.text,'moonlight')
+  assert.equal(reply.usage.total_tokens,12)
   await member('/api/complete',task,409)
   assert.equal(calls,1)
   const draft=makeDraft({title:'Garden of the Moon',template:'museum',description:'Visit the glowing garden.',links:[state.projects[0].slug]})
-  await member('save',{draft})
+  assert.match((await member('save',{draft,expectedOwner:'stale'},400)).error,/Account changed/)
+  assert.equal((await member('state')).mine.length,0)
+  await member('save',{draft,expectedOwner:account.me.id})
   assert.equal((await member('state')).mine.length,1)
   assert.equal((await guest('state')).mine.length,0)
   await member('logout')

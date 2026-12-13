@@ -6,7 +6,11 @@ Othernet is a simulated internet. Start on a working sequencer, follow a link to
 
 ### Try it online
 
-You can browse the built-in sites and approved projects without an account. To use AI, sign in or create a community account, open **Models**, choose a provider, enter your own limited API key and save a prompt model. The host processes your requests and key. Usage is billed by the provider. Each new search and each newly generated page uses a separate request.
+Browse the built-in sites and approved projects without an account. To use AI, type a search or a made-up address and choose **Connect AI**. Sign in or create a community account, select a provider under **Your prompts**, paste a limited API key and choose **Save settings**. Your prompt stays in the tab. Choose **Continue** when ready.
+
+The host processes your requests and key. Saving a new preset key checks the provider without generating content. A rejected key leaves your saved settings intact. Some restricted keys cannot list models. If you save one unverified, only a generation can confirm model access. Custom endpoints follow their own refresh preference.
+
+Each search and each newly generated page uses a separate request. In **Models**, you can opt into automatic generation for addresses you enter and links you click. Your provider may charge for each request. **Othernet menu → AI usage** shows the last 20 requests in this tab and token counts when reported. Reloading or changing accounts clears the list. Check your provider for actual charges and plan limits.
 
 ### Install on Windows
 

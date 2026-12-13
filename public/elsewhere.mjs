@@ -73,7 +73,7 @@ function resultRow(item,i,id,opened){
   '<span>'+esc(name)+'<small>'+esc(parseAddress(address).display)+' <b>·</b> '+category+'</small></span></span>'+
   '<h2>'+esc(title)+'</h2></a><p>'+esc(description)+'</p></article>'
 }
-export function mountFinder(host,{ctx,record,selected,known,search,pick,stop}){
+export function mountFinder(host,{ctx,record,selected,known,search,pick,stop,changed}){
  const {icon}=ctx,owner=ctx.state.me?.id
  const items=record?.results||[]
  const form='<form class="ew-form" role="search">'+
@@ -128,6 +128,7 @@ export function mountFinder(host,{ctx,record,selected,known,search,pick,stop}){
   const link=[...host.querySelectorAll('[data-pick]')].find(a=>a.dataset.pick===selected)
   if(link)link.focus()
  }
+ input.oninput=changed
  $('.ew-form').onsubmit=e=>{
   e.preventDefault()
   if(!busy&&input.value.trim())search(input.value.trim())
@@ -145,6 +146,8 @@ export function mountFinder(host,{ctx,record,selected,known,search,pick,stop}){
  host.onkeydown=e=>{if(busy&&e.key==='Escape')stop()}
  ctx.root.addEventListener('modelchange',updateModel)
  return {
+  query:()=>input.value,
+  restore:value=>{if(typeof value==='string')input.value=value},
   setBusy(value){
    busy=value
    input.readOnly=busy

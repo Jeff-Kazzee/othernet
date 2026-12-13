@@ -474,6 +474,7 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
     return {token:key,me}
   }
   function save(me,b){
+    if(b.expectedOwner!==undefined)requireThat(b.expectedOwner===me.id,'Account changed. Sign back in to save this draft.')
     const draft=sanitize(b.draft)
     let p=b.id?project(b.id):null
     if(b.id)requireThat(p?.owner===me.id,'This draft is private.')

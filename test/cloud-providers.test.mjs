@@ -5,6 +5,30 @@ import { allowedProvider, models, complete } from '../cloudflare/providers.mjs';
 const connection = { provider: 'oa', access: 'api', model: 'fixture', key: 'fixture-only', baseUrl: '' };
 const task = { system: 'Create a site.', prompt: 'Moon hotels', maxTokens: 8192 };
 
+test('OpenRouter checks only an explicit key probe, keeping the catalog anonymous and metadata private', async t => {
+  const config = { ...connection, provider: 'or' };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.method, 'GET');
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.body, undefined);
+    if (url.endsWith('/models')) {
+      assert.equal(options.headers.authorization, undefined);
+      return Response.json({ data: [{ id: 'test/model' }] });
+    }
+    assert.equal(url, 'https://openrouter.ai/api/v1/key');
+    assert.equal(options.headers.authorization, 'Bearer fixture-only');
+    return Response.json({ data: { label: 'private', usage: 42 } });
+  });
+  assert.deepEqual(await models(config), ['test/model']);
+  assert.deepEqual(await models(config, {verifyKey:true}), []);
+  fetch.mock.mockImplementation(async () => Response.json({data:{is_management_key:true}}));
+  await assert.rejects(models(config,{verifyKey:true}),{code:'credential'});
+  for(const [status,code] of [[401,'credential'],[403,'permission'],[402,'limit'],[429,'limit']]){
+    fetch.mock.mockImplementation(async () => new Response('private',{status}));
+    await assert.rejects(models(config,{verifyKey:true}),e=>e.code===code&&!e.message.includes('private'));
+  }
+});
+
 test('hosted discovery and generation reject custom URLs, CLI access and keyless connections before fetch', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
   assert.equal(allowedProvider(null), false);

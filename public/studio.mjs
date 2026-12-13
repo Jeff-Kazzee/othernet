@@ -111,7 +111,7 @@ export function mountStudio(ctx,{id='',source='',query='',template='',revision='
   const action=async()=>{
    if(snapshotTick<written||(!dirty&&projectId&&!checkpoint))return
    textStatus('Saving…')
-   const data=await api('save',{id:projectId||undefined,rev,draft:snapshot,source:projectId?undefined:source||undefined,checkpoint})
+   const data=await api('save',{expectedOwner:me.id,id:projectId||undefined,rev,draft:snapshot,source:projectId?undefined:source||undefined,checkpoint})
    projectId=data.id;rev=data.rev;written=snapshotTick
    if(checkpoint)checkpoints=[{draft:snapshot,createdAt:Date.now()},...checkpoints].slice(0,12)
    if(!disposed&&location.hash!== '#/edit/'+projectId){

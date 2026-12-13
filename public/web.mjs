@@ -57,11 +57,33 @@ function toast(msg){
  clearTimeout(flash)
  flash=setTimeout(()=>$('notice').classList.remove('visible'),4500)
 }
+let usage=[]
 async function request(path,body,signal){
- const r=await fetch(path,{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json','x-othernet':'1'},signal})
- const answer=await r.json()
- if(!r.ok)throw Error(answer.error||'Request failed.')
- return answer
+ const generating=path==='/api/complete'
+ const receipt=generating?{model:body.config.model,status:'Waiting'}:null
+ if(receipt){
+  body={...body,expectedUserId:userKey||''}
+  usage.unshift(receipt)
+  usage.length=Math.min(usage.length,20)
+ }
+ try{
+  const r=await fetch(path,{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json','x-othernet':'1'},signal})
+  const answer=await r.json().catch(()=>({error:'Unexpected response. Check your connection and provider usage before retrying.'}))
+  if(!r.ok||answer.error)throw Object.assign(Error(answer.error||'Request failed.'),{status:r.status,code:answer.code})
+  if(receipt){
+   const u=answer.usage
+   const tokens=u?.total_tokens??(u?.input_tokens+u?.output_tokens)
+   receipt.status='Completed · '+(Number.isFinite(tokens)?tokens.toLocaleString()+' tokens':'Token count unavailable')
+  }
+  return answer
+ }catch(e){
+  if(receipt)receipt.status=e.name==='AbortError'?'Stopped · Check provider usage':'Failed · Check provider usage'
+  throw e
+ }
+}
+function showUsage(){
+ const detail=usage.length?'<ol>'+usage.map(r=>'<li><strong>'+esc(r.model)+'</strong><br>'+esc(r.status)+'</li>').join('')+'</ol>':'<p>No generation requests in this tab yet.</p>'
+ return sheet('AI usage',detail+'<p>Last 20 requests in this tab since sign-in or reload. Searches and new pages each use a separate request. Check your provider for billing and plan limits.</p>','Done')
 }
 const api=(action,body={})=>request('/api/network/'+action,body)
 const models=initModels({request,onChange(){
@@ -106,7 +128,7 @@ function setWebWriter(id){
  return true
 }
 async function showModels(){
- if((state.locked||state.shared)&&!state.me&&!(await auth()))return
+ if((state.locked||state.shared)&&!state.me&&!(await auth('login',true)))return
  if(state.me&&state.me.status!=='active')return toast('Check your inbox for account restrictions.')
  models.open()
 }
@@ -150,7 +172,15 @@ function sheet(title,html,accept='Continue',check){
    dlg.showModal()
  })
 }
-async function auth(type='login'){
+let signingIn=false
+async function auth(type='login',connecting=false){
+ if(signingIn)return false
+ signingIn=true
+ try{return await signInSheet(type,connecting)}
+ finally{signingIn=false}
+}
+async function signInSheet(type,connecting){
+ const version=cycle,hash=location.hash
  const personal=state.personal,open=personal||state.publicWeb
  const op=type==='operator',self=type==='join'&&open,register=type!=='login'
  const needCode=register&&!self
@@ -161,24 +191,38 @@ async function auth(type='login'){
     personal?'<p>Open your private library on this computer.</p>':''
  const swap=(id,label)=>'<button class="text-link" type="button" data-switch="'+id+'">'+label+'</button>'
  const title=op?'Set up the administrator':self&&personal?'Create a local profile':register?'Join Othernet':'Welcome back'
- const start=sheet(title,notice+
+ const intro=connecting&&state.shared?'<p>Browse for free. To generate pages, sign in and connect your own API key. Your provider may charge for each search and new page.</p>':notice
+ const join=open?swap('join',personal?'Create a local profile':'Create an account'):''
+ const start=sheet(title,intro+(!register?join:'')+
   '<label>Handle<input required autofocus name="handle" maxlength="24" minlength="3" pattern="[A-Za-z0-9_]{3,24}" placeholder="3 to 24 letters, numbers or underscores" autocomplete="username"></label>'+
   '<label>Password<input type="password" required name="password" minlength="8" maxlength="128" autocomplete="'+(register?'new-password':'current-password')+'" placeholder="At least 8 characters"></label>'+
   (needCode?'<label>'+(op?'Setup code':'Invitation or setup code')+'<input name="code" required autocomplete="off" spellcheck="false"></label>':'')+
   (state.deviceKeys?'<label class="tickline login-retention"><input type="checkbox" name="staySignedIn" autocomplete="off"><span>Stay signed in on this device<small>Sign-in lasts 7 days by default. Check this box for up to 30 days of inactivity and 90 days total. Always sign out on shared computers.</small></span></label>':'')+
   (register?'<label class="tickline"><input required name="agree" type="checkbox"> I’m 18 or older and agree to the <a href="#/rules" target="_blank" rel="noopener" class="text-link">community rules</a>.</label>':'')+
   (register?swap('login','Already registered? Sign in'):
-   (open?swap('join',personal?'Create a local profile':'Create an account'):'')+swap('register','Use an invitation or setup code')),
+   swap('register','Use an invitation or setup code')),
   op?'Create admin account':self&&personal?'Create profile':register?'Join':'Sign in',
-  raw=>api(register?'register':'login',{...raw,staySignedIn:!!raw.staySignedIn,agree:!!raw.agree,...(self?personal?{personal:true}:{join:true}:{})}))
+  async raw=>{
+   const accepted=await api(register?'register':'login',{...raw,staySignedIn:!!raw.staySignedIn,agree:!!raw.agree,...(self?personal?{personal:true}:{join:true}:{})})
+   const snap=await api('state').catch(()=>null)
+   if(!accepted.me?.id||snap?.me?.id!==accepted.me.id)
+    throw Error((register?'Account created. ':'')+'Couldn’t confirm your sign-in. Allow cookies for this site and sign in again.')
+   return stateFor(snap)
+  })
  let next
  const form=document.querySelector('.web-dialog[open] [data-switch]')?.closest('dialog')
  for(const button of form.querySelectorAll('[data-switch]'))button.onclick=()=>{next=button.dataset.switch;form.close()}
  const accepted=await start
- if(next)return auth(next)
+ if(next)return signInSheet(next,connecting)
  if(!accepted)return false
+ if(version!==cycle||hash!==location.hash){await render();return false}
+ const pending=cleanup?.pending?.()
  if(op)go('/admin')
- else await render()
+ else{
+  await render(accepted)
+  if(cycle!==version+1||location.hash!==hash||userKey!==accepted.me.id)return false
+  if(pending&&(!pending.owner||pending.owner===userKey))cleanup?.resume?.(pending)
+ }
  toast(op?'Your admin account is ready.':personal&&self?'Your private library is ready.':'Signed in.')
  return true
 }
@@ -201,7 +245,7 @@ function makeContext(root){
   answerQuestion:(task,signal)=>promptModel({models:webModels,...task,request,sheet,api,purpose:'question',signal}),
   pause:()=>activePlayer?.pause(),
   shareProject:data=>shareProject(ctx,data),
-  models:showModels,windowsDownload,canGenerate:()=>webWriter().provider!=='offline',
+  models:showModels,windowsDownload,showUsage,canGenerate:()=>webWriter().provider!=='offline',
   writer:webWriter,webProfiles,setWebWriter,
   generate:(prompt,system)=>promptModel({models:webModels,prompt,system,request,sheet,api,conversation,purpose:'studio'}),
   canCastGenerate:()=>models.get('cast').provider!=='offline',
@@ -508,6 +552,7 @@ async function render(snapshot){
  try{
   const snap=snapshot??stateFor(await api('state'))
   if(run!==cycle)return
+  if(userKey!==snap.me?.id)usage=[]
   state=snap;userKey=state.me?.id
   models.setContext({userId:userKey,handle:state.me?.handle,shared:state.shared,localAI:state.localAI,deviceKeys:state.deviceKeys})
   top()
@@ -734,15 +779,25 @@ window.addEventListener('hashchange',e=>{
 window.addEventListener('pageshow',e=>{if(e.persisted)render()})
 let refreshing=false
 async function checkUpdates(){
- if(!state||refreshing||document.hidden)return
+ if(!state||refreshing||signingIn||document.hidden)return
  const version=cycle
  refreshing=true
  try{
-  const {revision}=await api('revision')
-  if(revision===state.revision||version!==cycle)return
+  const {revision,userId}=await api('revision')
+  if(signingIn||version!==cycle||revision===state.revision&&(userId===undefined||userId===(userKey||'')))return
   const s=await api('state',{background:true})
-  if(version!==cycle)return
-  if(s.me?.id!==userKey)return location.reload()
+  if(signingIn||version!==cycle)return
+  if(s.me?.id!==userKey){
+   if(s.me||!userKey)return location.reload()
+   const pending=cleanup?.pending?.()
+   await render(stateFor(s))
+   if(cycle===version+1&&pending&&cleanup){
+    if(cleanup.expired)cleanup.expired(pending)
+    else cleanup.pending=()=>pending // The private page now shows only a sign-in gate.
+   }
+   else toast('Your session ended. Sign in again to use your account.')
+   return
+  }
   if(s.me?.role!==state.me?.role||s.me?.status!==state.me?.status)return render(stateFor(s))
   if(['','go','tab','find','make','templates','layout-remix','remix','edit','admin','receive','private'].includes(route))return
   const updated=stateFor(s)

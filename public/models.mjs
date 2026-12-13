@@ -416,6 +416,7 @@ function profile(d){
   for(const key of Object.keys(cfg))if(typeof d[key]==='string')cfg[key]=d[key];
   cfg.manual=d.manual===true;
   cfg.browse=d.access==='oauth'&&d.provider==='codex'&&d.browse===true;
+  cfg.apiBrowse=d.access==='api'&&!isCustom(d.provider)&&d.apiBrowse===true;
   cfg.label=summarize(cfg);
   cfg.name=cfg.name.trim()||cfg.label;
   return cfg;
@@ -486,6 +487,7 @@ export function initModels({request,onChange,onClose}){
   let context,storageKey,state,draft,library,busy=false,controller,savedVersion;
   let loginTimer,signInLink='',connected=false;
   const catalogs=new Map(),updates=new Map(),failures=new Map(),temporary=new Map();
+  const checked=new Set();
   const dialog=document.createElement('dialog');
   dialog.id='oe-models';
   dialog.setAttribute('aria-labelledby','om-heading');
@@ -509,7 +511,7 @@ export function initModels({request,onChange,onClose}){
   async function send(path,data={}){
     const {signal}=controller;
     // Another tab can change the signed-in account between opening and saving.
-    if(path.startsWith('/api/key'))data={...data,expectedUserId:context.userId};
+    if(path.startsWith('/api/key')||path==='/api/models')data={...data,expectedUserId:context.userId};
     const answer=await request(path,data,signal);
     signal.throwIfAborted();
     return answer;
@@ -588,7 +590,7 @@ export function initModels({request,onChange,onClose}){
     controller=new AbortController();
     if(dialog.open){clearSecrets();dialog.close()}
     clearTimeout(loginTimer);connected=false;signInLink='';
-    catalogs.clear();updates.clear();failures.clear();temporary.clear();
+    catalogs.clear();updates.clear();failures.clear();temporary.clear();checked.clear();
     context=next;
     storageKey='othernet:connections:2:'+(shared?'shared:':'')+(userId||'guest');
     state=loadState(storageKey,context);
@@ -643,7 +645,7 @@ export function initModels({request,onChange,onClose}){
     draft={human:{...current('human')},cast:{...current('cast')}};
     const who=context.userId?(context.handle?'Signed in as @'+context.handle:'Signed in'):'Guest';
     find('#om-privacy').textContent=who+' · '+(context.shared?
-      'This host processes your key and prompts. Use a limited key.':
+      'This host processes your key and prompts. Save checks new keys without generating content. Provider charges may apply when you generate.':
       'This installation sends requests to the provider you choose.');
     find('.om-view').scrollTop=0;
     find('.om-saved').open=false;
@@ -755,6 +757,7 @@ export function initModels({request,onChange,onClose}){
         'aria-describedby="oe-'+key+'-retention">Remember key on this device</label>'+
         '<p id="oe-'+key+'-retention"></p></div></div>':'')+
       (oauth?'<div class="om-login" id="oe-'+key+'-login"></div>':'')+
+      (key==='human'&&d.access==='api'&&!custom?'<label class="om-consent"><input id="oe-api-browse" type="checkbox" autocomplete="off">Generate new addresses and links I click without asking each time. Each new page sends context to my provider and may cost money.</label>':'')+
       (api||oauth?'<div class="om-list"><span id="oe-'+key+'-updated" role="status"></span>'+
         '<button type="button" class="om-refresh" id="oe-'+key+'-refresh">Refresh models</button></div>':'')+
       (custom?'<label class="om-consent"><input type="checkbox" id="oe-'+key+'-auto" '+(d.auto==='yes'?'checked':'')+'>Check this endpoint for model updates daily</label>':'')+
@@ -773,7 +776,7 @@ export function initModels({request,onChange,onClose}){
         const secret=id(key+'-secret')?.value;
         const remember=id(key+'-remember')?.checked;
         d[prop]=b.dataset.value;
-        if(prop==='access'){d.keyId='';delete d.previousKeyId}
+        if(prop==='access'){d.keyId='';d.apiBrowse=false;d.browse=false;delete d.previousKeyId}
         fields(key,prop==='format');
         if(prop==='format'&&id(key+'-secret')){
           id(key+'-secret').value=secret;
@@ -804,6 +807,10 @@ export function initModels({request,onChange,onClose}){
       };
     }
     if(custom)id(key+'-auto').onchange=e=>{d.auto=e.target.checked?'yes':'no';listStatus(key)};
+    if(key==='human'&&d.access==='api'&&!custom){
+      id('api-browse').checked=d.apiBrowse===true;
+      id('api-browse').onchange=e=>{d.apiBrowse=e.target.checked};
+    }
     if(d.access==='api'){
       id(key+'-forget').onclick=()=>run(()=>exclusive(()=>forgetKey(key)));
       id(key+'-remember').onchange=()=>retention(key);
@@ -1228,6 +1235,31 @@ export function initModels({request,onChange,onClose}){
       throw e;
     }
   }
+  async function verifyNewKey(d){
+    if(d.access!=='api'||isCustom(d.provider)||!temporary.has(d.keyId)||checked.has(d.keyId))return;
+    const config=profile(d);
+    report('Checking '+providers[d.provider][0]+' without generating content…');
+    try{
+      const {models}=await send('/api/models',{config,verifyKey:true});
+      if(!publicList(d)){
+        const rows=catalogRows(config,models);
+        if(rows.length)catalogs.set(catalogKey(d),{rows,time:Date.now()});
+      }
+    }catch(e){
+      if(e.name==='AbortError'||e.code==='session'||e.code==='account')throw e;
+      if(e.code==='credential')throw Error(providers[d.provider][0]+' rejected this API key. Replace it or discard the change. Your saved settings are unchanged.');
+      // A restricted key can generate even if it cannot list models.
+      // Require a deliberate second Save before keeping an unverified key.
+      checked.add(d.keyId);
+      throw Error('Couldn’t verify '+providers[d.provider][0]+'. '+e.message+' Choose Save settings again to keep this key unverified, or replace it.');
+    }finally{report()}
+    checked.add(d.keyId);
+    const rows=catalogs.get(catalogKey(d))?.rows;
+    if(rows&&!d.manual&&!rows.some(([id])=>id===d.model)){
+      for(const role of roles)if(draft[role]===d)modelPicker(role);
+      throw Error('Your provider did not list this model. Choose a model from the updated list or enter a custom ID.');
+    }
+  }
   async function apply(){
     checkStorage();
     roles.forEach(key=>validate(key));
@@ -1279,6 +1311,7 @@ export function initModels({request,onChange,onClose}){
       }
       next[key]=cfg.id;
     }
+    for(const key of roles)await verifyNewKey(sharedCredential||draft[key]);
     await saveConnections(next,consents);
     cacheLists();
     for(const cfg of library)if(cfg.keyId&&!next.profiles.some(p=>p.keyId===cfg.keyId))temporary.set(cfg.keyId,cfg);
@@ -1301,6 +1334,7 @@ export function initModels({request,onChange,onClose}){
   dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();else clearSecrets()});
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
+    checked.clear();
     clearTimeout(loginTimer);
     clearSecrets();
     for(const [keyId,config] of temporary){

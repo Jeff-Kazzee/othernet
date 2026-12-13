@@ -14,8 +14,8 @@ function hosted(config) {
   return config;
 }
 
-export async function models(config, { signal } = {}) {
-  return listModels(hosted(config), { signal });
+export async function models(config, { signal, verifyKey } = {}) {
+  return listModels(hosted(config), { signal, verifyKey });
 }
 
 export async function complete(config, { system, prompt, maxTokens, signal } = {}) {

@@ -153,7 +153,7 @@ export function makeServer(adapter={complete,models},options={}){
       }
       if(match){
         const action=match[1]
-        if(action==='revision')return json(200,{revision})
+        if(action==='revision')return json(200,{revision,userId:actor?.id||''})
         if(action==='context'){
           ensureVisitor()
           return json(200,{userId:actor?.id,handle:actor?.handle,...context(actor)})
@@ -230,12 +230,17 @@ export function makeServer(adapter={complete,models},options={}){
       }
       if(!providerRoutes.has(req.url))return json(404,{error:'Unknown request.'})
       const config={...data?.config}
+      if((remote&&!actor)||(data.expectedUserId&&!actor))
+        return json(403,{code:'session',error:'Your session ended. Sign in again to continue.'})
+      if(data.expectedUserId!==undefined&&data.expectedUserId!==(actor?.id||''))
+        return json(403,{code:'account',error:'Account changed. Reload before using a connection.'})
       if(!allowedConnection(config,{remote,actor}))return json(403,{error:'Use an active account and an available provider for this installation.'})
       if(req.url.startsWith('/api/key')){
         if(req.url==='/api/key')ensureVisitor()
         return json(200,secrets.handle(req.url,owner,device,data,config,setDevice))
       }
-      secrets.authorize(owner,config,req.url==='/api/models',device)
+      const verifyKey=data.verifyKey===true&&config.access==='api'
+      secrets.authorize(owner,config,req.url==='/api/models'&&!verifyKey,device)
       if(active>=4)fail('Too many active calls. Try again when a request finishes.')
       const client=config.access==='oauth'?(paired?.approved(owner)?paired.get(owner):profiles.get(actor,ensureVisitor())):adapter
       const cancel=new AbortController()
@@ -244,7 +249,7 @@ export function makeServer(adapter={complete,models},options={}){
       const signal=AbortSignal.any([cancel.signal,AbortSignal.timeout(data.purpose==='page'?pageTimeout:90000)])
       active++
       try{
-        if(req.url==='/api/models')return json(200,{models:await client.models(config,{signal})})
+        if(req.url==='/api/models')return json(200,{models:await client.models(config,{signal,verifyKey})})
         const page=data.purpose==='page'
         if(config.provider==='go'&&!page&&data.purpose!=='studio')fail('Use OpenCode Go for site and game projects in Studio. Choose another provider for writing.')
         const id=text(data.id,120)
@@ -258,7 +263,7 @@ export function makeServer(adapter={complete,models},options={}){
       }finally{active--}
     }catch(err){
       const reason=err.name==='TimeoutError'||err.name==='AbortError'?'Request interrupted. Check provider usage before trying again.':err.message
-      json(400,{error:String(reason||'Request failed').slice(0,400)})
+      json(400,{error:String(reason||'Request failed').slice(0,400),code:['credential','limit','permission'].includes(err.code)?err.code:undefined})
     }
   })
   server.once('listening',()=>{

@@ -35,6 +35,9 @@ Back returns to the list. Use the menu or open elsewhere.search to see
 recent searches and switch saved models for this tab. Each new search
 and each new site you open uses a separate request to the model.
 Plan limits or API charges apply. New pages can take a minute or two.
+Open Models to choose whether new addresses and clicked links generate
+automatically. Open AI usage in the menu to see recent requests in this
+tab. Your provider has the full billing and plan information.
 Choose Stop or press Escape in the bar to cancel while the page loads.
 Follow a link to create the next page. Home takes you back to the site.
 Choose Imagine for a fictional website or Ask for a short answer. To

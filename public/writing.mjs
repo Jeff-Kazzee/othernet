@@ -50,7 +50,7 @@ export async function promptModel({models,prompt,system,request,sheet,api,role='
   // Search requests the index first. A chosen result starts a second page
   // request. Ordinary links retain their own navigation preference.
   const instant=page&&(navigation
-   ? config.provider==='codex'&&config.access==='oauth'&&config.browse===true
+   ? config.provider==='codex'&&config.access==='oauth'&&config.browse===true||config.access==='api'&&config.apiBrowse===true
    : topic===true||listing===true)
   const title=page?'Generate this page?':fiction?'Imagine an answer?':'Ask a question?'
   if(!instant&&!await sheet(title,info+'<p>'+cost+'</p>',page?'Generate':fiction?'Imagine':'Ask'))throw canceled()

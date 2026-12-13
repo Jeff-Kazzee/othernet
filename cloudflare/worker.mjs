@@ -109,7 +109,10 @@ export class Community extends DurableObject {
     try {
       const path=new URL(request.url).pathname
       const action=networkPath.exec(path)?.[1]
-      if (action==='revision') return json({revision:this.revision})
+      if (action==='revision') {
+        const token=cookieValue(request.headers.get('cookie'),cookie)
+        return json({revision:this.revision,userId:this.network.actor(token)?.id||''})
+      }
       const ip=request.headers.get('cf-connecting-ip')||'local'
       if (!this.allow(ip,180) ||
           (['login','register','disconnectOthers','forgetDeviceKeys'].includes(action) && !this.allow('auth:'+ip,12)) ||
@@ -127,6 +130,7 @@ export class Community extends DurableObject {
     } catch (e) {
       if (['AbortError','TimeoutError'].includes(e.name)) return error('Request interrupted. Check provider usage before trying again.')
       const reason=String(e.message||'Request failed.')
+      if(['credential','limit','permission'].includes(e.code))return json({error:reason,code:e.code},400)
       return error(/SQLITE|D1_ERROR|Durable Object|internal error|^TypeError/i.test(reason)?'Community request failed.':reason.slice(0,400))
     }
   }
@@ -165,19 +169,23 @@ export class Community extends DurableObject {
   async provider(path,data,token,signal,device) {
     const config={...data.config}
     const actor=this.network.actor(token)
+    if(!actor)return json({code:'session',error:'Your session ended. Sign in again to continue.'},403)
+    if(data.expectedUserId!==undefined&&data.expectedUserId!==actor.id)
+      return json({code:'account',error:'Account changed. Reload before using a connection.'},403)
     if (actor?.status!=='active'||!allowedProvider(config)) return error('Sign in and choose a supported API provider.',403)
     if (path.startsWith('/api/key')) {
       const extra={}
       const setDevice=(value,seconds)=>{extra['Set-Cookie']=cookieLine(deviceCookie,value,seconds)}
       return json(this.keys.handle(path,token,device,data,config,setDevice),200,extra)
     }
-    this.keys.authorize(token,config,path==='/api/models',device)
+    const verifyKey=data.verifyKey===true
+    this.keys.authorize(token,config,path==='/api/models'&&!verifyKey,device)
     if (this.active>=8||!this.allow('model:'+actor.id,30)) return error('Too many requests. Try again in a minute.',429)
     const page=data.purpose==='page'
     signal=AbortSignal.any([signal,AbortSignal.timeout(page?180000:90000)])
     this.active++
     try {
-      if (path==='/api/models') return json({models:await models(config,{signal})})
+      if (path==='/api/models') return json({models:await models(config,{signal,verifyKey})})
       if (config.provider==='go'&&!page&&data.purpose!=='studio') fail('Use OpenCode Go for site and game projects in Studio.')
       const id=actor.id+':'+text(data.id,120)
       if (this.used.has(id)) return error('Already submitted. Check usage before retrying.',409)
