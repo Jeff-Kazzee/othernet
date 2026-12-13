@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
 
 export const appFiles = [
-  'server.mjs', 'connections.mjs', 'codex-bridge.mjs', 'model-sessions.mjs', 'key-store.mjs',
+  'server.mjs', 'connections.mjs', 'codex-bridge.mjs', 'model-sessions.mjs', 'key-store.mjs', 'key-vault.mjs',
   'network.mjs', 'places.mjs', 'handoff.mjs', 'install.mjs', 'codex-pairing.mjs',
   ...[
     'admin.mjs', 'app.css', 'app.mjs', 'art.mjs', 'discovery.mjs', 'globe.svg',

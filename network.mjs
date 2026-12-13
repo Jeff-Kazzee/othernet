@@ -3,12 +3,16 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { createDeviceVault } from './key-vault.mjs'
 import { cleanDraft, validateDraft, covers, sourceForReview, reviewAddress } from './public/studio-schema.mjs'
 
 const uid=randomUUID
 const token=()=>randomBytes(24).toString('base64url')
 const hash=value=>createHash('sha256').update(value).digest('hex')
 const day=86400000
+const idleLimit=30*day
+const absoluteLimit=90*day
+export const initialSessionSeconds=staySignedIn=>(staySignedIn===true?idleLimit:7*day)/1000
 const min=60000
 const staff=u=>u?.role==='admin'||u?.role==='moderator'
 const isMessage=i=>['comment','suggestion','resident'].includes(i?.type)
@@ -104,6 +108,7 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
   db.exec('CREATE TABLE IF NOT EXISTS docs(kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,id));'+
     'CREATE TABLE IF NOT EXISTS credentials(id TEXT PRIMARY KEY,handle TEXT UNIQUE,salt TEXT,digest BLOB);'+
     'CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,owner TEXT,expires INTEGER);'+
+    'CREATE TABLE IF NOT EXISTS session_limits(hash TEXT PRIMARY KEY,deadline INTEGER NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS invites(id TEXT PRIMARY KEY,hash TEXT UNIQUE,role TEXT,createdAt INTEGER,used INTEGER DEFAULT 0);')
   const read=db.prepare('SELECT value FROM docs WHERE kind=? AND id=?')
   const list=db.prepare('SELECT value FROM docs WHERE kind=? ORDER BY rowid')
@@ -166,10 +171,36 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
       if(bootstrapCode&&path!==':memory:')writeFileSync(path+'.operator.txt',bootstrapCode+'\n',{mode:0o600,flag:'wx'})
     })
   }catch(e){db.close();throw e}
-  const session=key=>{
+  // Only an explicit opt-in adds a deadline. Existing sessions keep their
+  // original expiry, including after an upgrade or a Worker reactivation.
+  const revokeSession=id=>{
+    db.prepare('DELETE FROM session_limits WHERE hash=?').run(id)
+    db.prepare('DELETE FROM sessions WHERE hash=?').run(id)
+  }
+  const sessionRecord=(key,at,inAction=false)=>{
     if(typeof key!=='string'||!key)return null
-    const row=db.prepare('SELECT owner FROM sessions WHERE hash=? AND expires>?').get(hash(key),now())
+    const id=hash(key)
+    const row=db.prepare('SELECT s.owner,s.expires,l.deadline FROM sessions s LEFT JOIN session_limits l ON l.hash=s.hash WHERE s.hash=?').get(id)
+    if(!row)return null
+    if(row.expires>at&&(row.deadline===null||row.deadline>at))return row
+    if(inAction)revokeSession(id)
+    else transaction(()=>revokeSession(id))
+    return null
+  }
+  const session=(key,inAction=false)=>{
+    const row=sessionRecord(key,now(),inAction)
     return row?user(row.owner):null
+  }
+  function renewSession(key){
+    const at=now()
+    const row=sessionRecord(key,at)
+    // Renew only after a full day, never from a clock rollback or beyond
+    // the original deadline. Repeated polls must not extend a login.
+    if(!row?.deadline||row.expires>=row.deadline||row.expires-at>idleLimit-day)return 0
+    if(user(row.owner)?.status!=='active')return 0
+    const expires=Math.min(at+idleLimit,row.deadline)
+    const changed=transaction(()=>db.prepare('UPDATE sessions SET expires=? WHERE hash=? AND expires=?').run(expires,hash(key),row.expires).changes)
+    return changed?Math.floor((expires-at)/1000):0
   }
   const links=(me,kind)=>all('edge').filter(e=>e.kind===kind&&e.owner===me).map(e=>e.target)
   const edgeId=(a,b,k)=>JSON.stringify([a,b,k])
@@ -362,14 +393,53 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
     }
   }
   const failures=new Map()
+  function validatePassword(password){
+    requireThat(typeof password==='string'&&password.length>=8&&password.length<=128,'Use 8 to 128 characters for your password.')
+  }
+  function verifyPassword(name,password){
+    validatePassword(password)
+    const before=(failures.get(name)||[]).filter(at=>now()-at<min*5)
+    requireThat(before.length<8,'Too many login attempts. Try again after five minutes.')
+    const row=db.prepare('SELECT * FROM credentials WHERE handle=?').get(name)
+    const supplied=scryptSync(password,row?.salt||'unavailable',64)
+    if(!row||!timingSafeEqual(supplied,new Uint8Array(row.digest))){
+      if(failures.size>=1024)failures.delete(failures.keys().next().value)
+      failures.set(name,[...before,now()])
+      die('Check your handle and password.')
+    }
+    failures.delete(name)
+    return user(row.id)
+  }
+  const otherSessions=' FROM sessions WHERE owner=? AND hash<>? AND expires>?'
+  function countOtherSessions(key){
+    const me=session(key)
+    requireThat(me?.status==='active','Sign in with an active account.')
+    return db.prepare('SELECT COUNT(*) AS n'+otherSessions).get(me.id,hash(key),now()).n
+  }
+  // Internal only. Recheck identity and revoke the other logins atomically.
+  // Both password checks share one attempt budget and only login issues a token.
+  const keyVault=createDeviceVault(db,transaction,now)
+  function disconnectOtherSessions(key,password,device){
+    return transaction(()=>{
+      const me=session(key,true)
+      requireThat(me?.status==='active','Sign in with an active account.')
+      requireThat(verifyPassword(me.handle.toLowerCase(),password)?.id===me.id)
+      const args=[me.id,hash(key),now()]
+      const count=db.prepare('SELECT COUNT(*) AS n'+otherSessions).get(...args).n
+      db.prepare('DELETE FROM session_limits WHERE hash IN (SELECT hash'+otherSessions+')').run(...args)
+      db.prepare('DELETE'+otherSessions).run(...args)
+      keyVault.removeOthers(me.id,device)
+      return count
+    })
+  }
   function authenticate(action,b){
     const handle=text(b.handle,24)
     requireThat(/^[a-zA-Z0-9_]{3,24}$/.test(handle),'Choose a handle of 3 to 24 letters, digits or underscores.')
     const name=handle.toLowerCase()
     const password=b.password
-    requireThat(typeof password==='string'&&password.length>=8&&password.length<=128,'Use 8 to 128 characters for your password.')
     let me
     if(action==='register'){
+      validatePassword(password)
       const self=!b.code&&((personal&&b.personal===true)||(publicWeb&&b.join===true))
       if(self&&publicWeb)requireThat(b.agree===true,'Confirm your age and accept the community rules.')
       const code=self?'':text(b.code,128)
@@ -385,22 +455,12 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
       if(invite.id)db.prepare('UPDATE invites SET used=1 WHERE id=?').run(invite.id)
       if(invite.role==='admin')update('config',config(),{setup:false})
       audit(me,'register',me.id)
-    }else{
-      const before=(failures.get(name)||[]).filter(at=>now()-at<min*5)
-      requireThat(before.length<8,'Too many login attempts. Try again after five minutes.')
-      const row=db.prepare('SELECT * FROM credentials WHERE handle=?').get(name)
-      const supplied=scryptSync(password,row?.salt||'unavailable',64)
-      if(!row||!timingSafeEqual(supplied,new Uint8Array(row.digest))){
-        if(failures.size>=1024)failures.delete(failures.keys().next().value)
-        failures.set(name,[...before,now()])
-        die('Check your handle and password.')
-      }
-      failures.delete(name)
-      me=user(row.id)
-    }
-    const key=token()
-    db.prepare('DELETE FROM sessions WHERE expires<=?').run(now())
-    db.prepare('INSERT INTO sessions(hash,owner,expires) VALUES(?,?,?)').run(hash(key),me.id,now()+day*7)
+    }else me=verifyPassword(name,password)
+    const key=token(),id=hash(key),at=now()
+    db.prepare('DELETE FROM sessions WHERE expires<=?').run(at)
+    db.prepare('DELETE FROM session_limits WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.hash=session_limits.hash)').run()
+    db.prepare('INSERT INTO sessions(hash,owner,expires) VALUES(?,?,?)').run(id,me.id,at+initialSessionSeconds(b.staySignedIn)*1000)
+    if(b.staySignedIn===true)db.prepare('INSERT INTO session_limits(hash,deadline) VALUES(?,?)').run(id,at+absoluteLimit)
     return {token:key,me}
   }
   function save(me,b){
@@ -734,11 +794,11 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
     return {id:queue(me,type,content,p).id}
   }
   function route(cmd,b,key){
-    const me=session(key)
+    const me=session(key,true)
     if(cmd==='state')return state(me)
     if(cmd==='register'||cmd==='login')return authenticate(cmd,b)
     if(cmd==='logout'){
-      if(typeof key==='string')db.prepare('DELETE FROM sessions WHERE hash=?').run(hash(key))
+      if(typeof key==='string')revokeSession(hash(key))
       return {}
     }
     if(cmd==='report')return report(me,b)
@@ -861,13 +921,17 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
     return {}
   }
   return {
+    keyVault,
     get bootstrapCode(){return config().setup?bootstrapCode:undefined},
+    renewSession,
+    countOtherSessions,
+    disconnectOtherSessions,
     // Resolve permissions on every model request, including after a suspension.
     actor(key){
       const person=session(key)
       if(!person)return null
-      const {id,role,status}=person
-      return {id,role,status}
+      const {id,handle,role,status}=person
+      return {id,handle,role,status}
     },
     close(){db.close()},
     async action(cmd,b={},key){

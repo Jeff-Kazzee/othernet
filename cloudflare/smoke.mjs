@@ -9,7 +9,7 @@ const cfg=JSON.parse(readFileSync('./wrangler.jsonc','utf8'))
 const app=cfg.vars.APP_ORIGIN, player=cfg.vars.PLAYER_ORIGIN
 const code=randomUUID(), password=randomUUID()
 let calls=0
-const worker = new Miniflare(convertV4MiniflareOptions({
+const options = convertV4MiniflareOptions({
   scriptPath:'.wrangler/release/worker.js', modules:true,
   compatibilityDate:cfg.compatibility_date, compatibilityFlags:cfg.compatibility_flags,
   bindings:{...cfg.vars, OPERATOR_HASH:createHash('sha256').update(code).digest('hex')},
@@ -20,26 +20,40 @@ const worker = new Miniflare(convertV4MiniflareOptions({
     calls++
     return Response.json({output_text:'moonlight'})
   }
-}))
+})
+const worker = new Miniflare(options)
 const get = path=>worker.dispatchFetch(path)
+const signInCookie='__Host-othernet', deviceCookie='__Host-othernet-device'
 function session(){
-  let cookie=''
-  return async (path,body={},status=200,origin=app,host=app)=>{
+  // Keep the device credential and the sign-in session independent, as a
+  // browser does. A second call to session() represents a different device.
+  const jar=new Map()
+  const send=async (path,body={},status=200,origin=app,host=app)=>{
     const url=host+(path.startsWith('/')?path:'/api/network/'+path)
+    const cookie=host===app?[...jar.values()].map(c=>c.pair).join('; '):''
     const res=await worker.dispatchFetch(url,{
       method:'POST',headers:{origin,cookie,'content-type':'application/json','x-othernet':'1'},
       body:JSON.stringify(body)
     })
     const data=await res.json()
     assert.equal(res.status,status,path+' '+(data.error||''))
-    const next=res.headers.get('set-cookie')
-    if(next) {
-      assert.match(next,/^__Host-othernet=.*Path=\/; HttpOnly; Secure; SameSite=Strict/)
-      cookie=next.split(';')[0]
+    for(const next of res.headers.getSetCookie()) {
+      const [pair,...attrs]=next.split(/;\s*/)
+      const name=pair.split('=')[0]
+      assert([signInCookie,deviceCookie].includes(name))
+      for(const attr of ['Path=/','HttpOnly','Secure','SameSite=Strict'])assert(attrs.includes(attr),attr)
+      assert(!attrs.some(v=>/^domain=/i.test(v)))
+      const maxAge=Number(attrs.find(v=>v.startsWith('Max-Age='))?.slice(8))
+      assert(Number.isInteger(maxAge))
+      if(maxAge>0) jar.set(name,{pair,maxAge})
+      else jar.delete(name)
     }
     assert(!data.token)
+    assert(!JSON.stringify(data).includes('fixture-only'))
     return data
   }
+  send.lifetime=name=>jar.get(name)?.maxAge
+  return send
 }
 try {
   const guest=session(), member=session(), operator=session(), reviewer=session()
@@ -59,12 +73,15 @@ try {
   await guest('/api/codex/login',{},403)
   const config={provider:'oa',access:'api',model:'fixture',format:'responses'}
   await guest('/api/key',{config,key:'fixture-only'},403)
+  await guest('/api/key',{config,key:'fixture-only',remember:true},403)
   const profile={handle:'luna_member',password}
-  const account=await member('register',{...profile,join:true,agree:true,role:'admin'})
+  const account=await member('register',{...profile,join:true,agree:true,role:'admin',staySignedIn:true})
   assert.equal(account.me.role,'member')
+  assert.equal(member.lifetime(signInCookie),30*86400)
   await member('/api/key',{config:{...config,baseUrl:'https://example.com'},key:'fixture-only'},403)
   const {keyId}=await member('/api/key',{config,key:'fixture-only'})
   config.keyId=keyId
+  assert.equal(member.lifetime(deviceCookie),undefined)
   assert((await member('/api/key/status',{config})).valid)
   assert.equal((await operator('register',{handle:'luna_owner',password,code})).me.role,'admin')
   assert(!(await operator('/api/key/status',{config})).valid)
@@ -80,9 +97,39 @@ try {
   assert.equal((await guest('state')).mine.length,0)
   await member('logout')
   await member('login',profile)
+  assert.equal(member.lifetime(signInCookie),7*86400)
   assert(!(await member('/api/key/status',{config})).valid)
   assert.equal((await member('state')).mine.length,1)
-  console.log('Worker passed. Isolated player, 12 sites, guest, owner, moderator, member, private draft, session key and mock generation.')
+  const saved=await member('/api/key',{config,key:'fixture-only',remember:true})
+  assert(saved.remembered && saved.expiresAt>Date.now())
+  assert(member.lifetime(deviceCookie)>0)
+  const remembered={...config,keyId:saved.keyId}
+  const status=client=>client('/api/key/status',{config:remembered})
+  const second=session()
+  await second('login',profile)
+  assert(!(await status(second)).valid)
+  assert(!(await member('/api/key/status',{config:{...remembered,provider:'ds'}})).valid)
+
+  // Restart the Worker with the same SQLite storage, as after idle eviction.
+  await worker.setOptions(options)
+  const restored=await status(member)
+  assert(restored.valid && restored.remembered)
+  assert.equal(restored.expiresAt,saved.expiresAt)
+  await member('logout')
+  assert.equal(member.lifetime(signInCookie),undefined)
+  assert(member.lifetime(deviceCookie)>0)
+  await member('/api/key/status',{config:remembered},403)
+  await member('login',{handle:'luna_review',password})
+  assert(!(await status(member)).valid)
+  await member('login',{...profile,staySignedIn:true})
+  assert.equal(member.lifetime(signInCookie),30*86400)
+  assert((await status(member)).valid)
+  assert.equal((await member('/api/complete',{...task,id:randomUUID(),config:remembered})).text,'moonlight')
+  assert.equal(calls,2)
+  await member('/api/key/forget',{config:remembered})
+  await worker.setOptions(options)
+  assert(!(await status(member)).valid)
+  console.log('Worker passed. Isolated player, 12 sites, roles, private draft, session and remembered keys, device separation, restart, revocation and mock generation.')
 } finally {
   await worker.dispose()
 }

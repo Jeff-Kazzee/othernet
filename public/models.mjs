@@ -483,7 +483,7 @@ function canRefresh(d){
 }
 
 export function initModels({request,onChange,onClose}){
-  let context,storageKey,state,draft,library,busy=false,controller;
+  let context,storageKey,state,draft,library,busy=false,controller,savedVersion;
   let loginTimer,signInLink='',connected=false;
   const catalogs=new Map(),updates=new Map(),failures=new Map(),temporary=new Map();
   const dialog=document.createElement('dialog');
@@ -508,21 +508,32 @@ export function initModels({request,onChange,onClose}){
   const current=role=>state.profiles.find(c=>c.id===state[role])||state.profiles[0];
   async function send(path,data={}){
     const {signal}=controller;
+    // Another tab can change the signed-in account between opening and saving.
+    if(path.startsWith('/api/key'))data={...data,expectedUserId:context.userId};
     const answer=await request(path,data,signal);
     signal.throwIfAborted();
     return answer;
   }
-  function save(next){
-    try{localStorage.setItem(storageKey,JSON.stringify(next))}
+  function checkStorage(){
+    let current;
+    try{current=localStorage.getItem(storageKey)}
     catch{throw Error('Enable browser storage to save model settings.')}
+    if(current!==savedVersion)throw Error('Connections changed in another tab. Close Models and reopen it to see the latest settings.');
+  }
+  function save(next){
+    checkStorage();
+    const serialized=JSON.stringify(next);
+    try{localStorage.setItem(storageKey,serialized)}
+    catch{throw Error('Enable browser storage to save model settings.')}
+    savedVersion=serialized;
     state=next;
   }
-  function setContext({userId='',shared=false,localAI=false}={},initial=false){
-    const next={userId:userId||'',shared:Boolean(shared),localAI:Boolean(localAI&&!shared)};
+  function setContext({userId='',handle='',shared=false,localAI=false,deviceKeys=false}={},initial=false){
+    const next={userId:userId||'',handle:handle||'',shared:Boolean(shared),localAI:Boolean(localAI&&!shared),deviceKeys:deviceKeys===true};
     if(context&&Object.keys(next).every(k=>next[k]===context[k])){updateActive();return}
     controller?.abort();
     controller=new AbortController();
-    if(dialog.open)dialog.close();
+    if(dialog.open){clearSecrets();dialog.close()}
     clearTimeout(loginTimer);connected=false;signInLink='';
     catalogs.clear();updates.clear();failures.clear();temporary.clear();
     context=next;
@@ -551,11 +562,14 @@ export function initModels({request,onChange,onClose}){
     try{localStorage.setItem(storageKey+':lists',JSON.stringify(cache))}catch{ /* Keep the in-memory list. */ }
   }
   function report(msg=''){const node=find('#om-error');node.textContent=msg;node.hidden=!msg}
-  function close(){if(!busy)dialog.close()}
+  function clearSecrets(){
+    for(const input of dialog.querySelectorAll('.om-key input[type=password]'))input.value='';
+  }
+  function close(){if(!busy){clearSecrets();dialog.close()}}
   async function requireAccess(config){
     let message=''
     if(config.access==='api'&&(!config.keyId||!(await send('/api/key/status',{config})).valid))
-      message='Reconnect '+providers[config.provider][0]+' for this session. Then retry your prompt.'
+      message='Reconnect '+providers[config.provider][0]+' in this browser, then retry your prompt.'
     if(config.access==='oauth'&&!(await send('/api/codex/status')).connected)
       message='Sign in with ChatGPT in the Codex connection to continue.'
     if(!message)return
@@ -568,11 +582,16 @@ export function initModels({request,onChange,onClose}){
   }
   function open(){
     if(dialog.open)return;
+    try{
+      savedVersion=localStorage.getItem(storageKey);
+      state=loadState(storageKey,context);
+    }catch{savedVersion=undefined}
     library=state.profiles.map(c=>({...c}));
     draft={human:{...current('human')},cast:{...current('cast')}};
-    find('#om-privacy').textContent=context.shared?
-      'This server’s operator handles your key in memory for up to 7 days. Sign-out or restart clears it. Use a limited key.':
-      'Keys stay in server memory for up to 7 days. Sign-out or restart clears them. ChatGPT can generate new addresses on demand.';
+    const who=context.userId?(context.handle?'Signed in as @'+context.handle:'Signed in'):'Guest';
+    find('#om-privacy').textContent=who+' · '+(context.shared?
+      'This host processes your key and prompts. Use a limited key.':
+      'This installation sends requests to the provider you choose.');
     find('.om-view').scrollTop=0;
     find('.om-saved').open=false;
     report();renderLibrary();
@@ -630,6 +649,7 @@ export function initModels({request,onChange,onClose}){
       const forget=document.createElement('button');
       forget.type='button';forget.textContent='Remove';
       forget.onclick=()=>run(async()=>{
+        checkStorage();
         const next={...state,profiles:state.profiles.filter(p=>p.id!==cfg.id)};
         if(cfg.keyId&&!next.profiles.some(p=>p.keyId===cfg.keyId)){
           await send('/api/key/forget',{config:cfg});
@@ -671,9 +691,14 @@ export function initModels({request,onChange,onClose}){
         choice('Authentication','access',[['api','API key'],['none','Local · No key']],d.access):'')+
       (d.access==='api'?'<div class="om-key"><div><label for="oe-'+key+'-secret">'+keyLabel+'</label>'+
         (link?'<a target="_blank" rel="noopener noreferrer" href="'+link+'">Get a key ↗</a>':'')+'</div>'+
-        '<input type="password" id="oe-'+key+'-secret" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="4096" placeholder="'+
-        (d.keyId?'Replace current key':'Paste key for this session')+'"><div><span id="oe-'+key+'-status" role="status"></span>'+
-        '<button class="om-filter" id="oe-'+key+'-forget" type="button" '+(d.keyId?'':'hidden')+'>Forget key</button></div></div>':'')+
+        '<input type="password" id="oe-'+key+'-secret" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="4096" '+
+        'aria-describedby="oe-'+key+'-destination oe-'+key+'-retention" placeholder="'+(d.keyId?'Replace current key':'Paste your key')+'">'+
+        '<p class="om-host" id="oe-'+key+'-destination"></p>'+
+        '<div><span id="oe-'+key+'-status" role="status"></span>'+
+        '<button class="om-filter" id="oe-'+key+'-forget" type="button" '+(d.keyId?'':'hidden')+'>Forget key</button></div>'+
+        '<div class="om-storage"><label class="om-consent" '+(context.userId?'':'hidden')+'><input id="oe-'+key+'-remember" type="checkbox" autocomplete="off" '+
+        'aria-describedby="oe-'+key+'-retention">Remember key on this device</label>'+
+        '<p id="oe-'+key+'-retention"></p></div></div>':'')+
       (oauth?'<div class="om-login" id="oe-'+key+'-login"></div>':'')+
       (api||oauth?'<div class="om-list"><span id="oe-'+key+'-updated" role="status"></span>'+
         '<button type="button" class="om-refresh" id="oe-'+key+'-refresh">Refresh models</button></div>':'')+
@@ -691,10 +716,15 @@ export function initModels({request,onChange,onClose}){
         const prop=b.dataset.setting;
         if(d[prop]===b.dataset.value)return;
         const secret=id(key+'-secret')?.value;
+        const remember=id(key+'-remember')?.checked;
         d[prop]=b.dataset.value;
         if(prop==='access')d.keyId='';
         fields(key,prop==='format');
-        if(secret&&prop==='format')id(key+'-secret').value=secret;
+        if(prop==='format'&&id(key+'-secret')){
+          id(key+'-secret').value=secret;
+          id(key+'-remember').checked=remember;
+          retention(key);
+        }
       };
     }
     for(const prop of ['baseUrl','version','upstream','name']){
@@ -710,6 +740,8 @@ export function initModels({request,onChange,onClose}){
               id(key+'-secret').placeholder='Enter key for this destination';
               id(key+'-status').textContent='';
               id(key+'-forget').hidden=true;
+              id(key+'-remember').checked=false;
+              retention(key,false);
             }
           }
           displayEndpoint(key);modelPicker(key);
@@ -717,19 +749,51 @@ export function initModels({request,onChange,onClose}){
       };
     }
     if(custom)id(key+'-auto').onchange=e=>{d.auto=e.target.checked?'yes':'no';listStatus(key)};
-    if(d.access==='api')id(key+'-forget').onclick=()=>run(()=>forgetKey(d));
+    if(d.access==='api'){
+      id(key+'-forget').onclick=()=>run(()=>forgetKey(d));
+      id(key+'-remember').onchange=()=>retention(key);
+      id(key+'-secret').oninput=()=>{report();retention(key)};
+      retention(key,false);
+    }
     if(api)displayEndpoint(key);
     if(api||oauth)id(key+'-refresh').onclick=()=>run(()=>refresh(key));
     modelPicker(key);
     if(oauth)checkLogin();
     if(api){
-      if(d.keyId)checkKey(key,d).catch(()=>{});
+      if(d.keyId)checkKey(key,d).catch(()=>{
+        if(draft?.[key]===d&&d.keyId){
+          const status=id(key+'-status');
+          status.textContent='Could not check key. Try again.';
+          status.classList.add('om-warning');
+        }
+      });
       autoRefresh(d);
     }
   }
   function displayEndpoint(key){
-    const hint=id(key+'-url');
-    try{hint.textContent=endpoint(draft[key])}catch(e){hint.textContent=e.message}
+    const hint=id(key+'-url'),target=id(key+'-destination');
+    try{
+      hint.textContent=endpoint(draft[key]);
+      if(target)target.textContent='Provider · '+new URL(hint.textContent).origin;
+    }catch(e){
+      hint.textContent=e.message;
+      if(target)target.textContent='Check the provider URL before entering a key.';
+    }
+  }
+  function retention(key,remembered){
+    const checkbox=id(key+'-remember');
+    if(remembered!==undefined)checkbox.dataset.saved=String(remembered);
+    const saved=checkbox.dataset.saved==='true'&&!id(key+'-secret').value.trim();
+    checkbox.parentElement.hidden=!context.deviceKeys||!context.userId||saved;
+    if(saved)checkbox.checked=false;
+    const keeping=saved||checkbox.checked;
+    const note=id(key+'-retention');
+    note.parentElement.classList.toggle('om-kept',keeping);
+    note.textContent=keeping?
+      'Encrypted for your account in this browser for up to a year. Sign back in to reuse it. Clearing cookies removes access.':
+      'Temporary keys stay in server memory for up to 7 days. Sign-out, restart or inactivity can clear them.'+
+      (!context.deviceKeys?' Restart the older server and refresh to enable encrypted saving.':
+       !context.userId?' Sign in or create a local profile to remember your key.':'');
   }
   function listStatus(key){
     const label=id(key+'-updated');
@@ -897,15 +961,19 @@ export function initModels({request,onChange,onClose}){
     const {keyId}=d;
     const status=id(key+'-status');
     if(!keyId||!status)return false;
-    status.textContent='Checking this session…';
-    const {valid}=await send('/api/key/status',{config:profile(d)});
-    if(d.keyId===keyId){
-      status.textContent=valid?'Key saved for this session.':'Session expired. Re-enter the key.';
+    status.textContent='Checking key…';
+    const {valid,remembered,expiresAt}=await send('/api/key/status',{config:profile(d)});
+    if(draft?.[key]===d&&d.keyId===keyId&&status===id(key+'-status')){
+      const expiry=Number.isFinite(expiresAt)?new Date(expiresAt).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
+      status.textContent=valid?(remembered?'Remembered here':'Temporary key')+(expiry?' · Until '+expiry:''):'Key unavailable here. Re-enter it.';
       status.classList.toggle('om-warning',!valid);
+      status.classList.toggle('om-valid',Boolean(valid));
+      retention(key,Boolean(valid&&remembered));
     }
     return Boolean(valid);
   }
   async function forgetKey(d){
+    checkStorage();
     const {keyId}=d;
     await send('/api/key/forget',{config:profile(d)});
     temporary.delete(keyId);
@@ -914,7 +982,7 @@ export function initModels({request,onChange,onClose}){
     for(const cfg of [...library,...Object.values(draft)])if(cfg.keyId===keyId)catalogs.delete(catalogKey(cfg));
     const next={...state,profiles:state.profiles.map(clear)}
     for(const role of roles)if(current(role).keyId===keyId)next[role]='offline'
-    save(next);
+    if(state.profiles.some(cfg=>cfg.keyId===keyId))save(next);
     library=library.map(clear);cacheLists();
     for(const key of roles)if(draft[key].keyId===keyId){draft[key]=clear(draft[key]);fields(key)}
     renderLibrary();onChange?.();
@@ -928,7 +996,9 @@ export function initModels({request,onChange,onClose}){
     if(d.access!=='api')return;
     const field=id(key+'-secret');
     if(field.value.trim()){
-      const {keyId}=await send('/api/key',{config:profile(d),key:field.value.trim()});
+      // Refresh and "Use my prompt connection" may run before Save. Stage new
+      // keys in memory until Save has validated *both* roles.
+      const {keyId}=await send('/api/key',{config:profile(d),key:field.value.trim(),remember:false});
       if(!keyId)throw Error('The server did not return a key reference.');
       field.value='';
       d.keyId=keyId;
@@ -936,9 +1006,10 @@ export function initModels({request,onChange,onClose}){
       field.placeholder='Replace current key';
       id(key+'-forget').hidden=false;
       const status=id(key+'-status');
-      status.textContent='Key saved for this session.';status.classList.remove('om-warning');
+      status.textContent='Temporary key · Save to finish';status.classList.remove('om-warning');
+      retention(key,false);
     }else if(!await checkKey(key,d)){
-      throw Error(roleName(key)+' connection needs a key for this session.');
+      throw Error(roleName(key)+' connection needs an API key.');
     }
   }
   function validate(key,refreshing=false){
@@ -1020,7 +1091,52 @@ export function initModels({request,onChange,onClose}){
       dialog.removeAttribute('aria-busy');
     }
   }
+  async function releaseUnused(entries){
+    let failed=false;
+    for(const [keyId,config] of entries){
+      if(state.profiles.some(p=>p.keyId===keyId))continue;
+      try{
+        await send('/api/key/forget',{config});
+        temporary.delete(keyId);
+        catalogs.delete(catalogKey(config));
+      }catch(e){
+        if(e.name==='AbortError')throw e;
+        failed=true;
+      }
+    }
+    if(failed)throw Error('Could not remove a previous key. Retry or review Account & settings → Devices & keys.');
+  }
+  async function saveConnections(next){
+    // Do not change a saved reference until the browser has actually returned
+    // its device cookie and the server confirms the new key can be opened.
+    const promoted=new Map();
+    try{
+      for(const role of roles){
+        const d=draft[role],checkbox=id(role+'-remember');
+        if(!context.deviceKeys||!context.userId||!checkbox?.checked||checkbox.parentElement.hidden||!d.keyId)continue;
+        if(!next.profiles.some(p=>p.keyId===d.keyId))continue;
+        const data=await send('/api/key',{config:profile(d),remember:true});
+        if(!data.keyId||data.keyId===d.keyId)throw Error('Could not remember this key. Try again.');
+        const config={...profile(d),keyId:data.keyId};
+        temporary.set(config.keyId,config);
+        promoted.set(config.keyId,config);
+        const status=await send('/api/key/status',{config});
+        if(!status.valid||!status.remembered)throw Error('Could not remember this key. Allow cookies or choose temporary access. Check Account & settings → Devices & keys.');
+        next.profiles=next.profiles.map(p=>p.keyId===d.keyId?{...p,keyId:config.keyId}:p);
+        for(const p of next.profiles){
+          if(p.keyId!==config.keyId)continue;
+          const cache=catalogs.get(catalogKey({...p,keyId:d.keyId}));
+          if(cache)catalogs.set(catalogKey(p),cache);
+        }
+      }
+      save(next);
+    }catch(e){
+      if(e.name!=='AbortError')await releaseUnused(promoted);
+      throw e;
+    }
+  }
   async function apply(){
+    checkStorage();
     roles.forEach(key=>validate(key));
     const shared=sameConnection(profile(draft.human),profile(draft.cast));
     if(shared&&draft.human.access==='api'){
@@ -1049,17 +1165,30 @@ export function initModels({request,onChange,onClose}){
       }
       next[key]=cfg.id;
     }
-    save(next);cacheLists();
+    await saveConnections(next);
+    cacheLists();
     for(const cfg of library)if(cfg.keyId&&!next.profiles.some(p=>p.keyId===cfg.keyId))temporary.set(cfg.keyId,cfg);
+    // A successful write must survive even if the cleanup request fails.
+    library=state.profiles.map(c=>({...c}));
+    draft={human:{...current('human')},cast:{...current('cast')}};
+    clearSecrets();
+    onChange?.();
+    try{await releaseUnused(temporary)}
+    catch(e){
+      if(e.name==='AbortError')throw e;
+      renderLibrary();
+      for(const k of roles)fields(k);
+      throw Error('Settings saved. '+e.message);
+    }
     dialog.close();
     updateActive();
-    onChange?.();
   }
   dialog.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);
-  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();else clearSecrets()});
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
     clearTimeout(loginTimer);
+    clearSecrets();
     for(const [keyId,config] of temporary){
       if(!state.profiles.some(p=>p.keyId===keyId))send('/api/key/forget',{config}).catch(()=>{});
     }

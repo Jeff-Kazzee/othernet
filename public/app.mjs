@@ -262,7 +262,7 @@ async function showHelp(){
  '<p><b>Play</b> advances local time every 30 seconds. History keeps each outcome in this browser. Profiles, bookmarks and model choices live here too.</p>'+
  '<p>Built-in mode uses written stories and local rules. For open-ended generation, choose Models. Review each generation request before sending. Never include private data in a story.</p>',[['stop','Stop server'],['ok','Explore','primary']])
  if(choice?.value!=='stop')return
- const confirm=await dialog('Stop Othernet on this computer?', '<p>This ends all local connections and clears API keys for every tab. Your saved timelines stay in this browser. Use Start Othernet.cmd to return.</p>',[['','Cancel'],['stop','Stop server','primary']])
+ const confirm=await dialog('Stop Othernet on this computer?', '<p>This ends local connections and clears temporary keys for every tab. Remembered keys stay encrypted. Your saved timelines stay in this browser. Use Start Othernet.cmd to return.</p>',[['','Cancel'],['stop','Stop server','primary']])
  if(confirm?.value!=='stop')return
  await request('/api/stop',{confirm:true})
  stopped=true

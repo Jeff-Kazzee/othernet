@@ -1,11 +1,14 @@
 import { DurableObject } from 'cloudflare:workers'
 import { seeds } from '../places.mjs'
-import { createKeyStore } from '../key-store.mjs'
+import { createKeyStore, cookieValue, canRenew } from '../key-store.mjs'
+import { initialSessionSeconds } from '../network.mjs'
 import { createCloudNetwork } from './storage.mjs'
 import { allowedProvider, models, complete } from './providers.mjs'
 import assets from './.wrangler/assets.mjs'
 
 const cookie = '__Host-othernet'
+const deviceCookie = '__Host-othernet-device'
+const cookieLine = (name,value,seconds)=>name+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+(value?seconds:0)
 const mime = { html:'text/html', svg:'image/svg+xml', mjs:'text/javascript', css:'text/css' }
 const headers = {
   'Cache-Control':'no-store',
@@ -45,7 +48,7 @@ export default {
     if ((!player && origin!==env.APP_ORIGIN) || new URL(env.APP_ORIGIN).hostname===new URL(env.PLAYER_ORIGIN).hostname)
       return error('Use the configured Othernet address.',403)
     if (['HEAD','GET'].includes(request.method)) {
-      if (!player && pathname==='/health') return json({app:'othernet',version:9})
+      if (!player && pathname==='/health') return json({app:'othernet',version:10})
       return serve(request,pathname,player,env)
     }
     if (player || request.method!=='POST' || request.headers.get('origin')!==env.APP_ORIGIN ||
@@ -109,26 +112,37 @@ export class Community extends DurableObject {
       if (action==='revision') return json({revision:this.revision})
       const ip=request.headers.get('cf-connecting-ip')||'local'
       if (!this.allow(ip,180) ||
-          (['login','register'].includes(action) && !this.allow('auth:'+ip,12)) ||
+          (['login','register','disconnectOthers'].includes(action) && !this.allow('auth:'+ip,12)) ||
           (action==='register' && !this.allow('registrations',20))) return error('Try again in a minute.',429)
       const data=await payload(request,action?600000:path==='/api/complete'?400000:96000)
-      const token=(request.headers.get('cookie')||'').split(/;\s*/).find(v=>v.startsWith(cookie+'='))?.slice(cookie.length+1)||''
-      if (action) return await this.community(action,data,token)
-      return await this.provider(path,data,token,request.signal)
+      const token=cookieValue(request.headers.get('cookie'),cookie)
+      const device=cookieValue(request.headers.get('cookie'),deviceCookie)
+      const response=action?await this.community(action,data,token,device):
+        await this.provider(path,data,token,request.signal,device)
+      if(response.ok&&token&&canRenew(action,path,data)){
+        const seconds=this.network.renewSession(token)
+        if(seconds)response.headers.append('Set-Cookie',cookieLine(cookie,token,seconds))
+      }
+      return response
     } catch (e) {
       if (['AbortError','TimeoutError'].includes(e.name)) return error('Request interrupted. Check provider usage before trying again.')
       const reason=String(e.message||'Request failed.')
       return error(/SQLITE|D1_ERROR|Durable Object|internal error|^TypeError/i.test(reason)?'Community request failed.':reason.slice(0,400))
     }
   }
-  async community(action,data,token) {
+  async community(action,data,token,device) {
     const actor=this.network.actor(token)
-    const context={personal:false,publicWeb:true,shared:true,localAI:false,locked:!!actor&&actor.status!=='active'}
-    if (action==='context') return json({userId:actor?.id,...context})
+    const context={personal:false,publicWeb:true,shared:true,localAI:false,locked:!!actor&&actor.status!=='active',deviceKeys:true}
+    if (action==='context') return json({userId:actor?.id,handle:actor?.handle,...context})
+    if (action==='devices'||action==='disconnectOthers') {
+      const result=this.keys.devices(action,token,device,data)
+      if(action==='disconnectOthers')this.revision=crypto.randomUUID()
+      return json(result)
+    }
     if (context.locked && ['visit','impression','release'].includes(action)) return error('Sign in with an active account.',403)
     const extra={}
     const setSession=value=>{
-      extra['Set-Cookie']=cookie+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+(value?604800:0)
+      extra['Set-Cookie']=cookieLine(cookie,value,initialSessionSeconds(data.staySignedIn))
     }
     const result=await this.network.action(action,data,token)
     if (!['state','screen','progress','visit','impression','release','poll','save'].includes(action)) this.revision=crypto.randomUUID()
@@ -148,14 +162,16 @@ export class Community extends DurableObject {
     }
     return json(result,200,extra)
   }
-  async provider(path,data,token,signal) {
+  async provider(path,data,token,signal,device) {
     const config={...data.config}
     const actor=this.network.actor(token)
     if (actor?.status!=='active'||!allowedProvider(config)) return error('Sign in and choose a supported API provider.',403)
-    if (path==='/api/key') return json(this.keys.put(token,config,data.key))
-    if (path==='/api/key/status') return json({valid:this.keys.valid(token,config)})
-    if (path==='/api/key/forget') { this.keys.forget(token,config); return json({ok:true}) }
-    this.keys.authorize(token,config,path==='/api/models')
+    if (path.startsWith('/api/key')) {
+      const extra={}
+      const setDevice=(value,seconds)=>{extra['Set-Cookie']=cookieLine(deviceCookie,value,seconds)}
+      return json(this.keys.handle(path,token,device,data,config,setDevice),200,extra)
+    }
+    this.keys.authorize(token,config,path==='/api/models',device)
     if (this.active>=8||!this.allow('model:'+actor.id,30)) return error('Too many requests. Try again in a minute.',429)
     const page=data.purpose==='page'
     signal=AbortSignal.any([signal,AbortSignal.timeout(page?180000:90000)])

@@ -82,6 +82,13 @@
 #oe-models .om-key a,#oe-models .om-login a {font-weight:600;color:var(--om-blue);text-decoration:none}
 #oe-models .om-key a:hover,#oe-models .om-login a:hover {text-decoration:underline}
 #oe-models .om-key .om-filter {margin-left:auto;flex-shrink:0}
+#oe-models .om-key .om-host {font-size:12px;overflow-wrap:anywhere}
+#oe-models .om-key .om-storage {display:grid;gap:4px;padding:9px 11px;border-radius:9px;background:#f0f1f3}
+#oe-models .om-storage .om-consent {font-weight:600;color:var(--om-ink)}
+#oe-models .om-storage p {font-size:12px}
+#oe-models .om-key .om-storage.om-kept {background:#e9f5ed}
+#oe-models .om-key .om-kept p,#oe-models .om-key .om-valid {color:#116347}
+#oe-models .om-key .om-valid {font-weight:550}
 #oe-models .om-refresh {color:var(--om-blue);font-size:12px;padding:5px 9px;min-height:30px;flex-shrink:0}
 #oe-models .om-list span {overflow-wrap:anywhere}
 #oe-models .om-note {font-size:12px;background:#f0f2fa;color:#3f4e79;padding:11px 13px;border-radius:10px}

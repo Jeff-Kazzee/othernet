@@ -26,6 +26,15 @@ Local copies support custom endpoints, personal Codex sign-in and manual client 
 
 On Windows x64 with the official **Node v26.14.0** binary, run `npm run pack:windows`. This verifies the pinned runtime and downloads its license. Extract `output/Othernet-Windows-x64.zip` and open **Install Othernet.cmd** for a per-user installation or **Start Othernet.cmd** for a portable copy. This build includes Node and uses [port 4497](http://127.0.0.1:4497/). See [installation and updates](docs/install.md).
 
+## Keep your connection after a restart
+
+1. Sign in or create a profile. On a personal device you can check **Stay signed in on this device**. The default sign-in lasts seven days. The optional longer sign-in renews with activity for up to 30 days at a time, with a fresh sign-in required after 90 days.
+2. Open **Models**, check the account name and provider address, then enter a limited API key. Check **Remember key on this device** and choose **Save settings**. A working temporary key can be remembered without pasting it again. A guest must first sign in and add a key to that account.
+3. Reopen **Models** to see whether the key is temporary or remembered and when it expires. A remembered key stays encrypted for up to one year. It works after signing back into the same account in the same browser, including after a server restart. A separate browser, cleared cookies or deleted site data will require reconnecting.
+4. Choose **Forget key** in Models to remove that key. Under **Account & settings → Devices & keys**, check other sign-ins and enter your password to disconnect other sessions and remove saved keys on other browsers. Revoke a compromised key at its provider too.
+
+Leave both boxes off on shared computers. Sign out before leaving. Clearing a browser's cookies can make encrypted records inaccessible. Use **Devices & keys** after signing in again to remove those records. See the [key security plan](docs/key-security.md).
+
 ## Share one creation
 
 1. Open a hosted Othernet and choose **My projects → Copy community address**. On your personal copy store it under **My internet → Connect a community**. You choose the destination. There is no preconfigured public server.
@@ -125,7 +134,7 @@ In the review dialog, expand **Use the optional MCP connection**. Copy the bridg
 ## Storage, privacy and cost
 
 - Use the same browser profile and address each time. IndexedDB holds timelines. Browser storage holds bookmarks, model choices and unfinished turns. Clearing site data, switching ports or using a temporary profile can make a world unavailable. There is no cloud backup.
-- The app keeps API keys in server memory for up to seven days, scoped to one session and destination. The browser saves model preferences, lists and opaque references separately for each account. Choose **Forget key** to disconnect. Sign-out, switching accounts or restarting the server also clears the session keys. Reconnect in Models if prompted.
+- Temporary keys stay in server memory for up to seven days and can disappear on sign-out, inactivity, account changes or restart. Remembered keys are encrypted in the database. Browser preferences hold connection details and opaque references. An HttpOnly cookie holds a separate device secret.
 - In hosted mode active members can use their own keys for preset providers. Use a trusted host and a low-limit key. The operator's server processes your key and requests. Local-only options include custom endpoints, signed-in Codex and manual client handoffs. Custom remote endpoints require HTTPS and a key. Local loopback endpoints may use HTTP without a key.
 - Check your search before pressing Enter. “Private” means hidden from the residents. A selected provider or official client receives what you send. Keep personal information out of the fiction.
 - In Port Echo, a change can use one proposal and up to three character requests, each with a limit of 1,200 output tokens. Check usage before retrying interrupted requests. A provider can charge even when you cancel or reject a result. Accepted responses are reused on resume.

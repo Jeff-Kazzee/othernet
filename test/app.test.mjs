@@ -55,11 +55,13 @@ test('a session key is bound to one destination and never returned in status or 
   const config={provider:'customoa',baseUrl:'https://example.org/v1',access:'api',model:'fixture'}
   const key='test-only-value'
   const saved=await post('key',{config,key})
-  assert.deepEqual(Object.keys(saved.body),['keyId'])
+  assert.deepEqual(Object.keys(saved.body).sort(),['expiresAt','keyId','remembered'])
+  assert.equal(saved.body.remembered,false)
+  assert(saved.body.expiresAt>Date.now())
   config.keyId=saved.body.keyId
   assert.deepEqual((await post('key/status',{config},{cookie:''})).body,{valid:false})
   assert.equal((await post('models',{config},{cookie:''})).status,400)
-  assert.deepEqual((await post('key/status',{config})).body,{valid:true})
+  assert.deepEqual((await post('key/status',{config})).body,{valid:true,remembered:false,expiresAt:saved.body.expiresAt})
   for(const override of [{provider:'oa'},{baseUrl:'https://example.com/v1'},{keyId:'invalid'}]){
     const changed={...config,...override}
     assert.deepEqual((await post('key/status',{config:changed})).body,{valid:false})

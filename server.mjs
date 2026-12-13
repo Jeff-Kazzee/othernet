@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { createNetwork } from './network.mjs'
+import { createNetwork, initialSessionSeconds } from './network.mjs'
+import { canRenew, cookieValue } from './key-store.mjs'
 import { seeds } from './places.mjs'
 import { complete, models } from './connections.mjs'
 import { createHandoffs } from './handoff.mjs'
@@ -85,7 +86,7 @@ export function makeServer(adapter={complete,models},options={}){
   const registrations=[]
   function context(actor){
     const enabled=actor?actor.status==='active':!remote||publicWeb
-    return {personal,publicWeb,shared:!!remote,localAI:!!profiles?.available&&enabled,locked:!enabled}
+    return {personal,publicWeb,shared:!!remote,localAI:!!profiles?.available&&enabled,locked:!enabled,deviceKeys:true}
   }
   const handoffs=createHandoffs()
   let active=0
@@ -104,7 +105,7 @@ export function makeServer(adapter={complete,models},options={}){
     if (req.headers.host!==host) return json(403,{error:'Use the configured Othernet address.'})
     if (req.method==='GET'){
       const file=req.url.slice(1).split('?')[0]||'index.html'
-      if(file==='health')return json(200,{app:'othernet',version:9})
+      if(file==='health')return json(200,{app:'othernet',version:10})
       if(!/^(?:player|runtime)\./.test(file)&&/^[a-z0-9_-]+\.(html|css|mjs|svg)$/.test(file)){
         try{
           const content=await readFile(new URL('./public/'+file,import.meta.url))
@@ -125,9 +126,18 @@ export function makeServer(adapter={complete,models},options={}){
       const writing=req.url==='/api/complete'||req.url==='/api/handoff/start'||exchange
       const data=await payload(req,match?600000:writing?400000:maximum)
       const cookie='othernet_'+server.address().port
-      const token=(req.headers.cookie||'').split(/;\s*/).find(v=>v.startsWith(cookie+'='))?.slice(cookie.length+1)||''
-      const setSession=val=>res.setHeader('Set-Cookie',cookie+'='+val+'; Path=/api/; HttpOnly; SameSite=Strict; '+(remote?'Secure; ':'')+'Max-Age='+(val?604800:0))
+      const deviceName=remote?'__Host-othernet-device':cookie+'_device'
+      const token=cookieValue(req.headers.cookie,cookie)
+      const device=cookieValue(req.headers.cookie,deviceName)
+      const setSession=(val,seconds=604800)=>res.setHeader('Set-Cookie',cookie+'='+val+'; Path=/api/; HttpOnly; SameSite=Strict; '+(remote?'Secure; ':'')+'Max-Age='+(val?seconds:0))
+      const setDevice=(value,seconds)=>res.appendHeader('Set-Cookie',deviceName+'='+value+'; Path='+(remote?'/; Secure; ':'/api/; ')+'HttpOnly; SameSite=Strict; Max-Age='+seconds)
       const actor=network.actor(token)
+      function renew(){
+        if(actor&&canRenew(match?.[1],req.url,data)){
+          const seconds=network.renewSession(token)
+          if(seconds)setSession(token,seconds)
+        }
+      }
       let owner=(actor||guestToken.test(token))?token:''
       function ensureVisitor(){
         if(!owner&&!remote){
@@ -141,7 +151,13 @@ export function makeServer(adapter={complete,models},options={}){
         if(action==='revision')return json(200,{revision})
         if(action==='context'){
           ensureVisitor()
-          return json(200,{userId:actor?.id,...context(actor)})
+          return json(200,{userId:actor?.id,handle:actor?.handle,...context(actor)})
+        }
+        if(action==='devices'||action==='disconnectOthers'){
+          const result=secrets.devices(action,token,device,data)
+          if(action==='disconnectOthers')revision=randomUUID()
+          renew()
+          return json(200,result)
         }
         if(remote&&context(actor).locked&&['visit','impression','release'].includes(action)){
           fail('Sign in with an active account to open projects.')
@@ -153,6 +169,7 @@ export function makeServer(adapter={complete,models},options={}){
           registrations.push(now)
         }
         const result=await network.action(action,data,token)
+        renew()
         if(!['state','screen','progress','visit','impression','release','poll','save'].includes(action))revision=randomUUID()
         if(action==='state'){
           if(token&&!result.me&&!guestToken.test(token)){secrets.drop(token);paired?.disconnect(token);setSession('')}
@@ -165,7 +182,7 @@ export function makeServer(adapter={complete,models},options={}){
           // Switching straight to a different account must invalidate the old
           // Othernet session as well as releasing its local client and keys.
           if(actor&&action!=='logout')await network.action('logout',{},token)
-          setSession(result.token||'')
+          setSession(result.token||'',initialSessionSeconds(data.staySignedIn))
           delete result.token
           secrets.drop(token)
           paired?.disconnect(token)
@@ -211,16 +228,13 @@ export function makeServer(adapter={complete,models},options={}){
       if(!providerRoutes.has(req.url))return json(404,{error:'Unknown request.'})
       const config={...data?.config}
       if(!allowedConnection(config,{remote,actor}))return json(403,{error:'Use an active account and an available provider for this installation.'})
-      if(req.url==='/api/key'){
-        const key=secrets.put(ensureVisitor(),config,data.key)
-        return json(200,key)
+      if(req.url.startsWith('/api/key')){
+        if(req.url==='/api/key')ensureVisitor()
+        renew()
+        return json(200,secrets.handle(req.url,owner,device,data,config,setDevice))
       }
-      if(req.url==='/api/key/status')return json(200,{valid:secrets.valid(owner,config)})
-      if(req.url==='/api/key/forget'){
-        secrets.forget(owner,config)
-        return json(200,{ok:true})
-      }
-      secrets.authorize(owner,config,req.url==='/api/models')
+      secrets.authorize(owner,config,req.url==='/api/models',device)
+      renew()
       if(active>=4)fail('Too many active calls. Try again when a request finishes.')
       const client=config.access==='oauth'?(paired?.approved(owner)?paired.get(owner):profiles.get(actor,ensureVisitor())):adapter
       const cancel=new AbortController()

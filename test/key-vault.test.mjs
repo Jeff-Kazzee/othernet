@@ -1,0 +1,150 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {randomUUID} from 'node:crypto'
+import {once} from 'node:events'
+import {createNetwork} from '../network.mjs'
+import {createKeyStore,canRenew} from '../key-store.mjs'
+import {makeServer} from '../server.mjs'
+import {deviceSeconds} from '../key-vault.mjs'
+
+const login={handle:'moon_writer',password:'fixture password',personal:true}
+const api={provider:'customoa',access:'api',baseUrl:'https://example.org/v1'}
+const fixture='fixture-'+randomUUID()
+
+async function setup(t){
+  const db=new DatabaseSync(':memory:')
+  let clock=Date.now()
+  const open=()=>createNetwork({database:db,now:()=>clock,personal:true})
+  const network=open()
+  const keys=createKeyStore(network,{timer:false})
+  const {token,me}=await network.action('register',login)
+  t.after(()=>{keys.close();db.close()})
+  function save(owner=token,config=api,previous=''){
+    let device
+    const result=keys.handle('/api/key',owner,previous,{key:fixture,remember:true},config,value=>{device=value})
+    return {device,config:{...config,keyId:result.keyId},result}
+  }
+  const count=()=>db.prepare('SELECT COUNT(*) AS n FROM saved_keys').get().n
+  return {db,network,keys,token,me,save,open,count,advance:ms=>{clock+=ms}}
+}
+const status=(keys,token,device,config)=>keys.handle('/api/key/status',token,device,{},config)
+test('a copied database and model preferences do not contain a usable device secret or key',async t=>{
+  const {db,open,save,token,network,keys,me}=await setup(t)
+  const {device,config,result}=save()
+  const row=db.prepare('SELECT * FROM saved_keys').get()
+  const state=await network.action('state',{},token)
+  const visible=JSON.stringify({row,result,state,status:status(keys,token,device,config)})
+  for(const value of [fixture,device,token,login.password,api.baseUrl])assert(!visible.includes(value))
+  assert.equal(row.owner,me.id)
+  assert.equal(row.id,config.keyId)
+  const restarted=createKeyStore(open(),{timer:false})
+  assert.equal(status(restarted,token,device,config).remembered,true)
+  for(const wrong of ['',row.device,'not-a-cookie',device.split('').reverse().join('')]){
+    assert(!status(restarted,token,wrong,config).valid)
+  }
+  for(const changed of [{provider:'customan'},{access:'none'},{baseUrl:api.baseUrl+'/new'}])
+    assert(!status(restarted,token,device,{...config,...changed}).valid)
+  const call={...config,key:'untrusted'}
+  restarted.authorize(token,call,false,device)
+  assert.equal(call.key,fixture)
+  for(const field of ['iv','tag','box','expires']){
+    const value=field==='expires'?row.expires+1000:'tampered'
+    db.prepare('UPDATE saved_keys SET '+field+'=?').run(value)
+    assert(!status(restarted,token,device,config).valid)
+    assert.throws(()=>restarted.authorize(token,{...config},false,device),/Reconnect/)
+    db.prepare('UPDATE saved_keys SET '+field+'=?').run(row[field])
+  }
+})
+test('an unconfirmed save can be rolled back when cookies are blocked, without losing the original',async t=>{
+  const {keys,token,me,count,network}=await setup(t)
+  const {keyId}=keys.handle('/api/key',token,'',{key:fixture},api)
+  const original={...api,keyId}
+  const result=keys.handle('/api/key',token,'',{remember:true,expectedUserId:me.id},original,()=>{})
+  const next={...api,keyId:result.keyId}
+  assert.equal(count(),1)
+  assert(!status(keys,token,'',next).valid)
+  const other=await network.action('login',login)
+  keys.handle('/api/key/forget',other.token,'',{},next)
+  assert.equal(count(),1)
+  keys.handle('/api/key/forget',token,'',{},next)
+  assert.equal(count(),0)
+  assert(status(keys,token,'',original).valid)
+  assert.throws(()=>keys.handle('/api/key',token,'',{remember:true,expectedUserId:'stale'},original,()=>{}),/account changed/)
+  assert.throws(()=>keys.handle('/api/key','guest-'+randomUUID(),'',{key:fixture,remember:true},api,()=>{}),/Sign in/)
+})
+test('other-device removal verifies the password, revokes all other sessions and spares other accounts',async t=>{
+  const {keys,network,me,token,save,count}=await setup(t)
+  const first=save()
+  const other=await network.action('login',{...login,staySignedIn:true})
+  const second=save(other.token)
+  const neighbor=await network.action('register',{...login,handle:'neighbor'})
+  const separate=save(neighbor.token,api,second.device)
+  const payload={expectedUserId:me.id,confirm:true}
+  assert.deepEqual(keys.devices('devices',token,first.device,payload),{here:1,elsewhere:1,sessions:1})
+  assert.throws(()=>keys.devices('disconnectOthers',token,first.device,{...payload,password:'wrong password'}))
+  assert.equal(count(),3)
+  assert(network.actor(other.token))
+  keys.devices('disconnectOthers',token,first.device,{...payload,password:login.password})
+  assert.equal(network.actor(other.token),null)
+  assert.equal(count(),2)
+  assert(status(keys,token,first.device,first.config).valid)
+  assert(status(keys,neighbor.token,separate.device,separate.config).valid)
+  assert(!status(keys,token,second.device,second.config).valid)
+})
+test('expired keys cannot be opened with a fresh session and are swept from storage',async t=>{
+  const {network,keys,me,save,advance,count}=await setup(t)
+  const {device,config}=save()
+  advance(deviceSeconds*1000+1)
+  const {token}=await network.action('login',login)
+  assert(!status(keys,token,device,config).valid)
+  keys.devices('devices',token,device,{expectedUserId:me.id})
+  assert.equal(count(),0)
+  for(const action of ['revision','impression','context','progress','poll','visit','release','logout'])
+    assert(!canRenew(action,'',{}))
+  assert(!canRenew('state','',{background:true}))
+  assert(canRenew('state','',{}))
+  assert(!canRenew(null,'/api/models',{}))
+  assert(canRenew(null,'/api/complete',{}))
+})
+test('personal HTTP flow restores the signed-in browser, uses the right provider and permanently forgets a key',async t=>{
+  let calls=0
+  const s=makeServer({async models(config){assert.equal(config.key,fixture);calls++;return ['fixture']}})
+  s.listen(0,'127.0.0.1')
+  await once(s,'listening')
+  t.after(()=>{s.closeAllConnections();s.close()})
+  const origin='http://127.0.0.1:'+s.address().port
+  const jar=new Map()
+  async function post(path,body={},expected=200){
+    const response=await fetch(origin+'/api/'+path,{method:'POST',headers:{origin,'content-type':'application/json','x-othernet':'1',cookie:[...jar.values()].join('; ')},body:JSON.stringify(body)})
+    const text=await response.text()
+    assert(!text.includes(fixture))
+    assert.equal(response.status,expected,path)
+    for(const cookie of response.headers.getSetCookie()){
+      assert.match(cookie,/HttpOnly; SameSite=Strict/)
+      const pair=cookie.split(';')[0]
+      if(cookie.endsWith('Max-Age=0'))jar.delete(pair.split('=')[0])
+      else jar.set(pair.split('=')[0],pair)
+      if(path==='network/register')assert.match(cookie,/Max-Age=2592000/)
+      if(path==='key')assert.match(cookie,/Max-Age=31536000/)
+    }
+    return JSON.parse(text)
+  }
+  const {me}=await post('network/register',{...login,staySignedIn:true})
+  const expectedUserId=me.id
+  const temporary=await post('key',{config:api,key:fixture,expectedUserId})
+  const saved=await post('key',{config:{...api,keyId:temporary.keyId},remember:true,expectedUserId})
+  const config={...api,keyId:saved.keyId}
+  assert.equal(jar.size,2)
+  assert((await post('key/status',{config})).remembered)
+  await post('network/logout')
+  assert.equal(jar.size,1)
+  await post('models',{config},400)
+  await post('network/login',login)
+  assert(!(await post('key/status',{config:{...api,keyId:temporary.keyId}})).valid)
+  assert.equal((await post('network/devices',{expectedUserId})).here,1)
+  await post('models',{config})
+  await post('key/forget',{config,expectedUserId})
+  await post('models',{config},400)
+  assert.equal(calls,1)
+})

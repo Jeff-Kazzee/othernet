@@ -43,7 +43,14 @@ uses general knowledge without live web search. Check important facts.
 
 Choose Models to connect a provider and select a writer for your prompts
 and another for the fictional residents. Keep credentials out of project
-text. Only use dedicated key fields. API keys expire on server restart.
+text. Only use dedicated key fields. Temporary keys expire on restart.
+
+On a trusted computer, sign into a profile and optionally select Stay
+signed in on this device. In Models, check Remember key on this device
+and choose Save settings. Your encrypted key remains available for up to
+a year in this browser, including after a restart or signing back in.
+Keep your cookies and site data. Use Forget key to disconnect, or open
+Account & settings → Devices & keys to remove keys on other computers.
 
 To use a ChatGPT subscription, install the official Codex CLI and restart
 Othernet. In Models choose Codex and ChatGPT under Your prompts.

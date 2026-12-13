@@ -104,8 +104,8 @@ function setWebWriter(id){
  main.dispatchEvent(new Event('modelchange'))
  return true
 }
-function showModels(){
- if((state.locked||state.shared)&&!state.me)return auth()
+async function showModels(){
+ if((state.locked||state.shared)&&!state.me&&!(await auth()))return
  if(state.me&&state.me.status!=='active')return toast('Check your inbox for account restrictions.')
  models.open()
 }
@@ -164,11 +164,12 @@ async function auth(type='login'){
   '<label>Handle<input required autofocus name="handle" maxlength="24" minlength="3" pattern="[A-Za-z0-9_]{3,24}" placeholder="3 to 24 letters, numbers or underscores" autocomplete="username"></label>'+
   '<label>Password<input type="password" required name="password" minlength="8" maxlength="128" autocomplete="'+(register?'new-password':'current-password')+'" placeholder="At least 8 characters"></label>'+
   (needCode?'<label>'+(op?'Setup code':'Invitation or setup code')+'<input name="code" required autocomplete="off" spellcheck="false"></label>':'')+
+  (state.deviceKeys?'<label class="tickline login-retention"><input type="checkbox" name="staySignedIn" autocomplete="off"><span>Stay signed in on this device<small>30 days of inactivity, up to 90 days total. Leave this off on shared computers.</small></span></label>':'')+
   (register?'<label class="tickline"><input required name="agree" type="checkbox"> I’m 18 or older and agree to the <a href="#/rules" target="_blank" rel="noopener" class="text-link">community rules</a>.</label>':'')+
   (register?swap('login','Already registered? Sign in'):
    (open?swap('join',personal?'Create a local profile':'Create an account'):'')+swap('register','Use an invitation or setup code')),
   op?'Create admin account':self&&personal?'Create profile':register?'Join':'Sign in',
-  raw=>api(register?'register':'login',{...raw,agree:!!raw.agree,...(self?personal?{personal:true}:{join:true}:{})}))
+  raw=>api(register?'register':'login',{...raw,staySignedIn:!!raw.staySignedIn,agree:!!raw.agree,...(self?personal?{personal:true}:{join:true}:{})}))
  let next
  const form=document.querySelector('.web-dialog[open] [data-switch]')?.closest('dialog')
  for(const button of form.querySelectorAll('[data-switch]'))button.onclick=()=>{next=button.dataset.switch;form.close()}
@@ -217,6 +218,25 @@ function top(){
  cmd('account','','menu','round nav-more','Open navigation')+'</div>','mast-in')
  $('foot').innerHTML=wrapper('<a href="#/" class="small-brand">Othernet</a>'+href('/rules','Community rules')+'<a href="/port.html">Port Echo simulator</a>'+cmd('models','Models','models','text-link')+(isStaff()?href('/admin','Admin'):state.setup?cmd('operator','Admin setup','','text-link'):'')+cmd('help','Help','help','text-link'),'footer-row')
 }
+async function manageDevices(){
+ const expectedUserId=state.me?.id
+ if(!expectedUserId)return auth()
+ const {here,elsewhere,sessions}=await api('devices',{expectedUserId})
+ const counts='<dl class="device-counts"><div><dt>Keys saved here</dt><dd>'+here+'</dd></div>'+
+  '<div><dt>Keys on other browsers</dt><dd>'+elsewhere+'</dd></div>'+
+  '<div><dt>Other sign-ins</dt><dd>'+sessions+'</dd></div></dl>'
+ const info='<p>Signed in as <b>@'+esc(state.me.handle)+'</b>. Signing out clears temporary keys. Keys you chose to remember stay encrypted for this browser.</p>'+
+  counts+'<p>Choose <b>Forget key</b> in Models to remove a key here. To stop all use of a key, revoke it with the provider.</p>'
+ if(!elsewhere&&!sessions){
+  if(await sheet('Devices & keys',info,'Open Models'))return showModels()
+  return
+ }
+ const confirm=await sheet('Devices & keys',info+
+  '<div class="device-warning"><b>Disconnect other devices</b><p>Sign out every other session and remove your saved keys from other browsers, including browsers with cleared cookies. This browser stays signed in.</p>'+
+  '<label>Current password<input required type="password" name="password" autocomplete="current-password" maxlength="128"></label></div>',
+  'Disconnect other devices',({password})=>api('disconnectOthers',{expectedUserId,confirm:true,password}))
+ if(confirm)toast('Other sign-ins and saved keys on other devices were removed.')
+}
 function account(node){
  const me=state.me
  const links=(me?'<b>@'+esc(me.handle)+'</b>'+href('/mine',icon('book')+'My projects')+href('/u/'+encode(me.id),icon('user')+'My profile')+href('/saved',icon('star')+'Saved')+href('/inbox',icon('bell')+'Inbox'):'')+
@@ -224,7 +244,7 @@ function account(node){
  (isStaff()?href('/admin',icon('shield')+'Admin panel'):'')+
  (state.setup?cmd('operator','Admin setup','shield'):'')+
  cmd('models','Models','models')+href('/rules',icon('flag')+'Community rules')+cmd('help','Help','help')+
- (me?cmd('logout','Sign out','back'):cmd('auth','Sign in','user'))+
+ (me?(state.deviceKeys&&me.status==='active'?cmd('devices','Devices & keys','shield'):'')+cmd('logout','Sign out','back'):cmd('auth','Sign in','user'))+
  (!state.shared&&(state.setup||me?.role==='admin')?cmd('stop','Stop server','stop'):'')
  openMenu(node,links)
 }
@@ -474,7 +494,7 @@ async function render(){
   const snap=stateFor(await api('state'))
   if(run!==cycle)return
   state=snap;userKey=state.me?.id
-  models.setContext({userId:userKey,shared:state.shared,localAI:state.localAI})
+  models.setContext({userId:userKey,handle:state.me?.handle,shared:state.shared,localAI:state.localAI,deviceKeys:state.deviceKeys})
   top()
   const ctx=makeContext(main)
   main.innerHTML=''
@@ -550,6 +570,7 @@ async function dispatch(b){
  switch(command){
  case 'actions':return actions(b,p)
  case 'account':return account(b)
+ case 'devices':return manageDevices()
  case 'auth':return auth()
  case 'join':return auth('join')
  case 'community':return communitySettings(ctx)
@@ -700,7 +721,7 @@ async function checkUpdates(){
  try{
   const {revision}=await api('revision')
   if(revision===state.revision||version!==cycle)return
-  const s=await api('state')
+  const s=await api('state',{background:true})
   if(version!==cycle)return
   if(s.me?.id!==userKey)return location.reload()
   if(s.me?.role!==state.me?.role||s.me?.status!==state.me?.status)return render()

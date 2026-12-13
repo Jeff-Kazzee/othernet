@@ -159,6 +159,14 @@ body.theater{overflow:hidden}
 .web-form label{display:grid;gap:6px;font-weight:550}
 .web-form :is(input:not([type=checkbox]),textarea){border:1px solid var(--edge);border-radius:9px;padding:10px;width:100%;font-weight:400}
 .web-form label.tickline{display:flex;gap:9px}
+.web-form .login-retention{align-items:flex-start;cursor:pointer}
+.web-form .login-retention small{display:block;margin-top:3px;line-height:1.45;font-weight:400;color:var(--muted, #555976)}
+.web-form .login-retention input{flex:none;margin-top:3px}
+.device-counts{margin:0}
+.device-counts div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line,#dcdde8)}
+.device-counts dd{font-weight:700;font-variant-numeric:tabular-nums}
+.device-warning{margin-top:6px;border-radius:12px;padding:14px;background:var(--paper)}
+.device-warning p{margin:6px 0 12px}
 .web-form pre{white-space:pre-wrap;max-height:230px;overflow:auto;background:var(--paper);font-family:inherit}
 .issue{color:#ad2b35}
 .web-dialog .web-act{justify-content:flex-end}
