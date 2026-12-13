@@ -77,7 +77,7 @@ export function makeServer(adapter={complete,models},options={}){
   const remote=origins(options.appOrigin,options.playerOrigin)
   const personal=!remote&&options.personal!==false
   const publicWeb=!!remote&&options.publicWeb===true
-  const network=createNetwork({path:options.path||':memory:',seeds:options.seeds||seeds,personal,publicWeb})
+  const network=createNetwork({path:options.path||':memory:',seeds:options.seeds||seeds,personal,publicWeb,now:options.now})
   if(!options.path||options.path===':memory:')options.onBootstrap?.(network.bootstrapCode)
   let player,playerOrigin='',ready,revision=randomUUID()
   const secrets=createKeyStore(network), used=new Set()
@@ -96,10 +96,15 @@ export function makeServer(adapter={complete,models},options={}){
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('Cache-Control','no-store')
+    let renew
     const json=(status,data)=>{
       if(res.destroyed)return
+      const body=JSON.stringify(data)
+      // A provider call can outlive this sign-in. Recheck the session only
+      // once a successful response is ready, just before sending its headers.
+      if(status>=200&&status<300)renew?.()
       res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'})
-      res.end(JSON.stringify(data))
+      res.end(body)
     }
     const host=remote?.app.host||'127.0.0.1:'+server.address().port
     if (req.headers.host!==host) return json(403,{error:'Use the configured Othernet address.'})
@@ -129,14 +134,14 @@ export function makeServer(adapter={complete,models},options={}){
       const deviceName=remote?'__Host-othernet-device':cookie+'_device'
       const token=cookieValue(req.headers.cookie,cookie)
       const device=cookieValue(req.headers.cookie,deviceName)
-      const setSession=(val,seconds=604800)=>res.setHeader('Set-Cookie',cookie+'='+val+'; Path=/api/; HttpOnly; SameSite=Strict; '+(remote?'Secure; ':'')+'Max-Age='+(val?seconds:0))
+      const sessionLine=(val,seconds=604800)=>cookie+'='+val+'; Path=/api/; HttpOnly; SameSite=Strict; '+(remote?'Secure; ':'')+'Max-Age='+(val?seconds:0)
+      const setSession=(val,seconds)=>res.setHeader('Set-Cookie',sessionLine(val,seconds))
       const setDevice=(value,seconds)=>res.appendHeader('Set-Cookie',deviceName+'='+value+'; Path='+(remote?'/; Secure; ':'/api/; ')+'HttpOnly; SameSite=Strict; Max-Age='+seconds)
       const actor=network.actor(token)
-      function renew(){
-        if(actor&&canRenew(match?.[1],req.url,data)){
-          const seconds=network.renewSession(token)
-          if(seconds)setSession(token,seconds)
-        }
+      if(actor&&canRenew(match?.[1],req.url,data))renew=()=>{
+        const seconds=network.renewSession(token)
+        // A successful key save can also have a device cookie to send.
+        if(seconds)res.appendHeader('Set-Cookie',sessionLine(token,seconds))
       }
       let owner=(actor||guestToken.test(token))?token:''
       function ensureVisitor(){
@@ -153,10 +158,9 @@ export function makeServer(adapter={complete,models},options={}){
           ensureVisitor()
           return json(200,{userId:actor?.id,handle:actor?.handle,...context(actor)})
         }
-        if(action==='devices'||action==='disconnectOthers'){
+        if(['devices','disconnectOthers','forgetDeviceKeys'].includes(action)){
           const result=secrets.devices(action,token,device,data)
-          if(action==='disconnectOthers')revision=randomUUID()
-          renew()
+          if(action!=='devices')revision=randomUUID()
           return json(200,result)
         }
         if(remote&&context(actor).locked&&['visit','impression','release'].includes(action)){
@@ -169,7 +173,6 @@ export function makeServer(adapter={complete,models},options={}){
           registrations.push(now)
         }
         const result=await network.action(action,data,token)
-        renew()
         if(!['state','screen','progress','visit','impression','release','poll','save'].includes(action))revision=randomUUID()
         if(action==='state'){
           if(token&&!result.me&&!guestToken.test(token)){secrets.drop(token);paired?.disconnect(token);setSession('')}
@@ -230,11 +233,9 @@ export function makeServer(adapter={complete,models},options={}){
       if(!allowedConnection(config,{remote,actor}))return json(403,{error:'Use an active account and an available provider for this installation.'})
       if(req.url.startsWith('/api/key')){
         if(req.url==='/api/key')ensureVisitor()
-        renew()
         return json(200,secrets.handle(req.url,owner,device,data,config,setDevice))
       }
       secrets.authorize(owner,config,req.url==='/api/models',device)
-      renew()
       if(active>=4)fail('Too many active calls. Try again when a request finishes.')
       const client=config.access==='oauth'?(paired?.approved(owner)?paired.get(owner):profiles.get(actor,ensureVisitor())):adapter
       const cancel=new AbortController()

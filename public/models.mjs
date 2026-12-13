@@ -514,6 +514,24 @@ export function initModels({request,onChange,onClose}){
     signal.throwIfAborted();
     return answer;
   }
+  // All accounts at this origin share a single device cookie. Hold the same
+  // lock from the first storage check through confirmation and rollback.
+  const canLock=()=>typeof globalThis.navigator?.locks?.request==='function';
+  function exclusive(fn){
+    if(!canLock())return fn();
+    const {signal}=controller;
+    return navigator.locks.request('othernet:connections:device',{signal},()=>{
+      signal.throwIfAborted();
+      return fn();
+    });
+  }
+  async function removeKey(config){
+    const result=await send('/api/key/forget',{config});
+    if(result?.ok===true&&(result.status==='deleted'||result.status==='absent'))return result.status;
+    // Older local installations only have in-memory, session-bound keys.
+    if(!context.deviceKeys&&result?.ok===true&&!result.status)return 'deleted';
+    throw Error('Could not confirm key removal. Check Devices & keys in Account & settings before removing this connection.');
+  }
   function checkStorage(){
     let current;
     try{current=localStorage.getItem(storageKey)}
@@ -527,6 +545,41 @@ export function initModels({request,onChange,onClose}){
     catch{throw Error('Enable browser storage to save model settings.')}
     savedVersion=serialized;
     state=next;
+  }
+  function withoutKeys(source,ids){
+    const next={...source,profiles:source.profiles.map(cfg=>{
+      if(!ids.has(cfg.keyId))return cfg;
+      catalogs.delete(catalogKey(cfg));
+      return {...cfg,keyId:''};
+    })};
+    for(const role of roles){
+      if(source.profiles.some(p=>p.id===source[role]&&ids.has(p.keyId)))next[role]='offline';
+    }
+    return next;
+  }
+  function forgetDeviceKeys(remove){
+    const {signal}=controller;
+    return exclusive(async()=>{
+      const result=await remove();
+      signal.throwIfAborted();
+      if(!result?.ok||!Array.isArray(result.deletedIds))throw Error('Could not confirm key removal. Check Devices & keys.');
+      const ids=new Set(result.deletedIds);
+      // This recovery action must also work when preferences have been lost
+      // or blocked. Never replace another tab's connections with our snapshot.
+      let current=state,preferencesSaved=true;
+      try{
+        savedVersion=localStorage.getItem(storageKey);
+        current=loadState(storageKey,context);
+        if(current.profiles.some(p=>ids.has(p.keyId)))save(withoutKeys(current,ids));
+        else state=current;
+      }catch{
+        preferencesSaved=false;
+        state=withoutKeys(current,ids);
+      }
+      cacheLists();
+      onChange?.();
+      return {...result,preferencesSaved};
+    });
   }
   function setContext({userId='',handle='',shared=false,localAI=false,deviceKeys=false}={},initial=false){
     const next={userId:userId||'',handle:handle||'',shared:Boolean(shared),localAI:Boolean(localAI&&!shared),deviceKeys:deviceKeys===true};
@@ -648,18 +701,20 @@ export function initModels({request,onChange,onClose}){
       }
       const forget=document.createElement('button');
       forget.type='button';forget.textContent='Remove';
-      forget.onclick=()=>run(async()=>{
+      forget.onclick=()=>run(()=>exclusive(async()=>{
         checkStorage();
         const next={...state,profiles:state.profiles.filter(p=>p.id!==cfg.id)};
+        let status;
         if(cfg.keyId&&!next.profiles.some(p=>p.keyId===cfg.keyId)){
-          await send('/api/key/forget',{config:cfg});
+          status=await removeKey(cfg);
           catalogs.delete(catalogKey(cfg));
         }
         for(const role of roles)if(state[role]===cfg.id)next[role]='offline';
         save(next);cacheLists();library=library.filter(p=>p.id!==cfg.id);
         for(const role of roles)if(draft[role].id===cfg.id){draft[role]=fresh();fields(role)}
         renderLibrary();onChange?.();
-      });
+        if(status==='absent')report('This key was already absent. The connection has been removed.');
+      }));
       row.append(forget);
       box.append(row);
     }
@@ -718,7 +773,7 @@ export function initModels({request,onChange,onClose}){
         const secret=id(key+'-secret')?.value;
         const remember=id(key+'-remember')?.checked;
         d[prop]=b.dataset.value;
-        if(prop==='access')d.keyId='';
+        if(prop==='access'){d.keyId='';delete d.previousKeyId}
         fields(key,prop==='format');
         if(prop==='format'&&id(key+'-secret')){
           id(key+'-secret').value=secret;
@@ -734,7 +789,7 @@ export function initModels({request,onChange,onClose}){
         report();d[prop]=field.value.trim();
         if(prop==='baseUrl'||prop==='version'){
           if(prop==='baseUrl'){
-            d.keyId='';d.auto='no';id(key+'-auto').checked=false;
+            d.keyId='';delete d.previousKeyId;d.auto='no';id(key+'-auto').checked=false;
             if(id(key+'-secret')){
               id(key+'-secret').value='';
               id(key+'-secret').placeholder='Enter key for this destination';
@@ -750,9 +805,20 @@ export function initModels({request,onChange,onClose}){
     }
     if(custom)id(key+'-auto').onchange=e=>{d.auto=e.target.checked?'yes':'no';listStatus(key)};
     if(d.access==='api'){
-      id(key+'-forget').onclick=()=>run(()=>forgetKey(d));
+      id(key+'-forget').onclick=()=>run(()=>exclusive(()=>forgetKey(key)));
       id(key+'-remember').onchange=()=>retention(key);
-      id(key+'-secret').oninput=()=>{report();retention(key)};
+      id(key+'-secret').oninput=()=>{
+        report();
+        // Consent is for the current value only, even before the first
+        // Refresh or Save has staged it with the server.
+        id(key+'-remember').checked=false;
+        const status=id(key+'-status');
+        if(d.keyId){
+          if(id(key+'-secret').value.trim())status.textContent='Replacement entered · Save to finish';
+          else checkKey(key,d).catch(()=>{status.textContent='Could not check key. Try again.'});
+        }
+        retention(key);
+      };
       retention(key,false);
     }
     if(api)displayEndpoint(key);
@@ -781,11 +847,17 @@ export function initModels({request,onChange,onClose}){
     }
   }
   function retention(key,remembered){
-    const checkbox=id(key+'-remember');
+    const d=draft[key],checkbox=id(key+'-remember'),discard=id(key+'-forget');
+    const typing=Boolean(id(key+'-secret').value.trim());
+    const staged=temporary.has(d.keyId)&&!state.profiles.some(p=>p.keyId===d.keyId);
+    discard.hidden=!d.keyId&&!typing;
+    discard.textContent=typing||staged?
+      (d.previousKeyId||(typing&&d.keyId&&!staged)?'Discard replacement':'Discard new key'):'Forget key';
     if(remembered!==undefined)checkbox.dataset.saved=String(remembered);
-    const saved=checkbox.dataset.saved==='true'&&!id(key+'-secret').value.trim();
-    checkbox.parentElement.hidden=!context.deviceKeys||!context.userId||saved;
-    if(saved)checkbox.checked=false;
+    const saved=checkbox.dataset.saved==='true'&&!typing;
+    checkbox.parentElement.hidden=!context.deviceKeys||!context.userId||!canLock()||saved;
+    checkbox.disabled=!typing&&!d.keyId;
+    if(checkbox.parentElement.hidden)checkbox.checked=false;
     const keeping=saved||checkbox.checked;
     const note=id(key+'-retention');
     note.parentElement.classList.toggle('om-kept',keeping);
@@ -793,7 +865,8 @@ export function initModels({request,onChange,onClose}){
       'Encrypted for your account in this browser for up to a year. Sign back in to reuse it. Clearing cookies removes access.':
       'Temporary keys stay in server memory for up to 7 days. Sign-out, restart or inactivity can clear them.'+
       (!context.deviceKeys?' Restart the older server and refresh to enable encrypted saving.':
-       !context.userId?' Sign in or create a local profile to remember your key.':'');
+       !context.userId?' Sign in or create a local profile to remember your key.':
+       !canLock()?' To remember keys, use a browser that supports Web Locks on HTTPS or localhost.':'');
   }
   function listStatus(key){
     const label=id(key+'-updated');
@@ -966,26 +1039,46 @@ export function initModels({request,onChange,onClose}){
     if(draft?.[key]===d&&d.keyId===keyId&&status===id(key+'-status')){
       const expiry=Number.isFinite(expiresAt)?new Date(expiresAt).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
       status.textContent=valid?(remembered?'Remembered here':'Temporary key')+(expiry?' · Until '+expiry:''):'Key unavailable here. Re-enter it.';
+      if(id(key+'-secret').value.trim())status.textContent='Replacement entered · Save to finish';
       status.classList.toggle('om-warning',!valid);
       status.classList.toggle('om-valid',Boolean(valid));
       retention(key,Boolean(valid&&remembered));
     }
     return Boolean(valid);
   }
-  async function forgetKey(d){
+  async function forgetKey(key){
     checkStorage();
+    const d=draft[key],field=id(key+'-secret');
     const {keyId}=d;
-    await send('/api/key/forget',{config:profile(d)});
+    const staged=temporary.has(keyId)&&!state.profiles.some(p=>p.keyId===keyId);
+    if(field.value.trim()||staged){
+      // Discarding a replacement must never revoke the saved key underneath.
+      if(staged){
+        if(!roles.some(role=>role!==key&&draft[role].keyId===keyId)){
+          await removeKey(profile(d));
+          temporary.delete(keyId);
+          catalogs.delete(catalogKey(d));
+        }
+        d.keyId=d.previousKeyId||'';
+        delete d.previousKeyId;
+      }
+      field.value='';
+      fields(key);
+      return;
+    }
+    if(!keyId)return;
+    const status=await removeKey(profile(d));
     temporary.delete(keyId);
     const clear=cfg=>cfg.keyId===keyId?{...cfg,keyId:''}:cfg;
     // A single authorization can back several named connections.
-    for(const cfg of [...library,...Object.values(draft)])if(cfg.keyId===keyId)catalogs.delete(catalogKey(cfg));
-    const next={...state,profiles:state.profiles.map(clear)}
-    for(const role of roles)if(current(role).keyId===keyId)next[role]='offline'
-    if(state.profiles.some(cfg=>cfg.keyId===keyId))save(next);
+    if(state.profiles.some(cfg=>cfg.keyId===keyId))save(withoutKeys(state,new Set([keyId])));
     library=library.map(clear);cacheLists();
-    for(const key of roles)if(draft[key].keyId===keyId){draft[key]=clear(draft[key]);fields(key)}
+    for(const role of roles){
+      if(draft[role].previousKeyId===keyId){delete draft[role].previousKeyId;retention(role)}
+      if(draft[role].keyId===keyId){draft[role]=clear(draft[role]);fields(role)}
+    }
     renderLibrary();onChange?.();
+    if(status==='absent')report('This key was already absent. Its local reference has been cleared.');
   }
   async function authorize(key){
     const d=draft[key];
@@ -1001,6 +1094,7 @@ export function initModels({request,onChange,onClose}){
       const {keyId}=await send('/api/key',{config:profile(d),key:field.value.trim(),remember:false});
       if(!keyId)throw Error('The server did not return a key reference.');
       field.value='';
+      if(d.keyId&&state.profiles.some(p=>p.keyId===d.keyId))d.previousKeyId=d.keyId;
       d.keyId=keyId;
       temporary.set(keyId,profile(d));
       field.placeholder='Replace current key';
@@ -1096,7 +1190,7 @@ export function initModels({request,onChange,onClose}){
     for(const [keyId,config] of entries){
       if(state.profiles.some(p=>p.keyId===keyId))continue;
       try{
-        await send('/api/key/forget',{config});
+        await removeKey(config);
         temporary.delete(keyId);
         catalogs.delete(catalogKey(config));
       }catch(e){
@@ -1106,14 +1200,13 @@ export function initModels({request,onChange,onClose}){
     }
     if(failed)throw Error('Could not remove a previous key. Retry or review Account & settings → Devices & keys.');
   }
-  async function saveConnections(next){
+  async function saveConnections(next,consents){
     // Do not change a saved reference until the browser has actually returned
     // its device cookie and the server confirms the new key can be opened.
     const promoted=new Map();
     try{
-      for(const role of roles){
-        const d=draft[role],checkbox=id(role+'-remember');
-        if(!context.deviceKeys||!context.userId||!checkbox?.checked||checkbox.parentElement.hidden||!d.keyId)continue;
+      for(const d of consents.values()){
+        if(!canLock())throw Error('To remember keys, use a browser with Web Locks on HTTPS or localhost.');
         if(!next.profiles.some(p=>p.keyId===d.keyId))continue;
         const data=await send('/api/key',{config:profile(d),remember:true});
         if(!data.keyId||data.keyId===d.keyId)throw Error('Could not remember this key. Try again.');
@@ -1138,22 +1231,43 @@ export function initModels({request,onChange,onClose}){
   async function apply(){
     checkStorage();
     roles.forEach(key=>validate(key));
+    // Capture the credential that was actually authorized for retention,
+    // before sharing any references between the two roles.
+    const consents=new Map();
+    function consent(role,d=draft[role]){
+      const checkbox=id(role+'-remember');
+      if(context.deviceKeys&&context.userId&&d.keyId&&checkbox?.checked&&!checkbox.parentElement.hidden)
+        consents.set(d.keyId,profile(d));
+    }
+    let sharedCredential;
     const shared=sameConnection(profile(draft.human),profile(draft.cast));
     if(shared&&draft.human.access==='api'){
       const first=id('human-secret'),second=id('cast-secret');
-      if((first.value.trim()&&second.value.trim()&&first.value.trim()!==second.value.trim())||
-        (!first.value.trim()&&!second.value.trim()&&draft.human.keyId&&draft.cast.keyId&&draft.human.keyId!==draft.cast.keyId))
-        throw Error('Give connections with different accounts distinct names.');
-      const owner=second.value.trim()||(!first.value.trim()&&!draft.human.keyId)?'cast':'human';
+      const a=first.value.trim(),b=second.value.trim();
+      const human=draft.human.keyId,cast=draft.cast.keyId;
+      // A typed replacement and an existing reference are distinct, even
+      // when the two had shared a key before the edit.
+      if((a||human)&&(b||cast)&&((a||b)?a!==b:human!==cast))
+        throw Error('Give Prompt and Character different names in Connection details to use different keys. Or discard the replacement to share one key.');
+      const owner=a||human?'human':'cast';
       await authorize(owner);
-      draft.human.keyId=draft.cast.keyId=draft[owner].keyId;
-      first.value=second.value='';
+      sharedCredential=draft[owner];
+      consent(owner);
+      if(a&&b){
+        // Equal values are a single credential. Clear the duplicate secret
+        // without overwriting any saved references until the write succeeds.
+        if(cast&&state.profiles.some(p=>p.keyId===cast))draft.cast.previousKeyId=cast;
+        draft.cast.keyId=sharedCredential.keyId;
+        second.value='';
+        retention('cast',false);
+        consent('cast',sharedCredential);
+      }else if(!a&&!b&&human&&cast)consent('cast');
     }else{
-      for(const key of roles)await authorize(key);
+      for(const key of roles){await authorize(key);consent(key)}
     }
     const next={profiles:library.slice()};
     for(const key of roles){
-      const cfg=profile(draft[key]);
+      const cfg=profile(sharedCredential||draft[key]);
       // Replacing an expired key should preserve references on individual characters.
       const match=next.profiles.findIndex(saved=>sameConnection(cfg,saved));
       if(match!==-1){
@@ -1165,7 +1279,7 @@ export function initModels({request,onChange,onClose}){
       }
       next[key]=cfg.id;
     }
-    await saveConnections(next);
+    await saveConnections(next,consents);
     cacheLists();
     for(const cfg of library)if(cfg.keyId&&!next.profiles.some(p=>p.keyId===cfg.keyId))temporary.set(cfg.keyId,cfg);
     // A successful write must survive even if the cleanup request fails.
@@ -1197,6 +1311,6 @@ export function initModels({request,onChange,onClose}){
     draft=null;
     onClose?.();
   });
-  find('.om-save').onclick=()=>run(apply);
-  return {open,setContext,requireAccess,get:role=>({...current(role)}),label:role=>current(role).label,saved:()=>state.profiles.map(c=>({...c}))};
+  find('.om-save').onclick=()=>run(()=>exclusive(apply));
+  return {open,setContext,requireAccess,forgetDeviceKeys,get:role=>({...current(role)}),label:role=>current(role).label,saved:()=>state.profiles.map(c=>({...c}))};
 }

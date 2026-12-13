@@ -410,22 +410,32 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
     failures.delete(name)
     return user(row.id)
   }
-  const otherSessions=' FROM sessions WHERE owner=? AND hash<>? AND expires>?'
+  const otherSessions=' FROM sessions WHERE owner=? AND hash<>?'
+  const activeOthers=db.prepare('SELECT COUNT(*) AS n'+otherSessions+' AND expires>?')
   function countOtherSessions(key){
     const me=session(key)
     requireThat(me?.status==='active','Sign in with an active account.')
-    return db.prepare('SELECT COUNT(*) AS n'+otherSessions).get(me.id,hash(key),now()).n
+    return activeOthers.get(me.id,hash(key),now()).n
   }
-  // Internal only. Recheck identity and revoke the other logins atomically.
-  // Both password checks share one attempt budget and only login issues a token.
+  // Verify inside the same transaction as the deletion. All password checks
+  // share one attempt budget and only login issues a token.
   const keyVault=createDeviceVault(db,transaction,now)
+  function verifiedAccount(key,password){
+    const me=session(key,true)
+    requireThat(me?.status==='active','Sign in with an active account.')
+    requireThat(verifyPassword(me.handle.toLowerCase(),password)?.id===me.id)
+    return me
+  }
+  function forgetDeviceKeys(key,password,device){
+    return transaction(()=>keyVault.removeHere(verifiedAccount(key,password).id,device))
+  }
   function disconnectOtherSessions(key,password,device){
     return transaction(()=>{
-      const me=session(key,true)
-      requireThat(me?.status==='active','Sign in with an active account.')
-      requireThat(verifyPassword(me.handle.toLowerCase(),password)?.id===me.id)
-      const args=[me.id,hash(key),now()]
-      const count=db.prepare('SELECT COUNT(*) AS n'+otherSessions).get(...args).n
+      const me=verifiedAccount(key,password)
+      const args=[me.id,hash(key)]
+      // Report active logins only, but delete expired rows too. A clock
+      // correction must never restore a disconnected session.
+      const count=activeOthers.get(...args,now()).n
       db.prepare('DELETE FROM session_limits WHERE hash IN (SELECT hash'+otherSessions+')').run(...args)
       db.prepare('DELETE'+otherSessions).run(...args)
       keyVault.removeOthers(me.id,device)
@@ -925,6 +935,7 @@ export function createNetwork({path=':memory:',seeds=[],scan=screenText,now=Date
     get bootstrapCode(){return config().setup?bootstrapCode:undefined},
     renewSession,
     countOtherSessions,
+    forgetDeviceKeys,
     disconnectOtherSessions,
     // Resolve permissions on every model request, including after a suspension.
     actor(key){

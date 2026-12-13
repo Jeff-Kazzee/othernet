@@ -108,10 +108,16 @@ try {
   const second=session()
   await second('login',profile)
   assert(!(await status(second)).valid)
+  assert.deepEqual(await second('/api/key/forget',{config:remembered}),{ok:false,status:'inaccessible'})
   assert(!(await member('/api/key/status',{config:{...remembered,provider:'ds'}})).valid)
 
-  // Restart the Worker with the same SQLite storage, as after idle eviction.
+  // The member has not confirmed the device cookie yet. Eviction must keep
+  // the short-lived encrypted save but drop a separate in-memory credential.
+  const ephemeral=await member('/api/key',{config,key:'fixture-only'})
+  const temporary={...config,keyId:ephemeral.keyId}
+  assert((await member('/api/key/status',{config:temporary})).valid)
   await worker.setOptions(options)
+  assert(!(await member('/api/key/status',{config:temporary})).valid)
   const restored=await status(member)
   assert(restored.valid && restored.remembered)
   assert.equal(restored.expiresAt,saved.expiresAt)
@@ -126,9 +132,20 @@ try {
   assert((await status(member)).valid)
   assert.equal((await member('/api/complete',{...task,id:randomUUID(),config:remembered})).text,'moonlight')
   assert.equal(calls,2)
-  await member('/api/key/forget',{config:remembered})
+  assert.deepEqual(await second('/api/key/forget',{config:remembered}),{ok:false,status:'inaccessible'})
+  assert((await status(member)).valid)
+  assert.deepEqual(await member('/api/key/forget',{config:remembered}),{ok:true,status:'deleted'})
+  assert.deepEqual(await member('/api/key/forget',{config:remembered}),{ok:true,status:'absent'})
+  const recovery=await member('/api/key',{config,key:'fixture-only',remember:true})
+  const lost={...config,keyId:recovery.keyId}
+  assert((await member('/api/key/status',{config:lost})).valid)
+  const confirm={password,confirm:true,expectedUserId:account.me.id}
+  assert.equal((await member('devices',{expectedUserId:account.me.id})).here,1)
+  assert.deepEqual(await member('forgetDeviceKeys',confirm),{ok:true,deleted:1,deletedIds:[lost.keyId]})
   await worker.setOptions(options)
   assert(!(await status(member)).valid)
+  assert(!(await member('/api/key/status',{config:lost})).valid)
+  assert.equal((await member('state')).me.id,account.me.id)
   console.log('Worker passed. Isolated player, 12 sites, roles, private draft, session and remembered keys, device separation, restart, revocation and mock generation.')
 } finally {
   await worker.dispose()

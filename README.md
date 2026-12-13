@@ -31,7 +31,8 @@ On Windows x64 with the official **Node v26.14.0** binary, run `npm run pack:win
 1. Sign in or create a profile. On a personal device you can check **Stay signed in on this device**. The default sign-in lasts seven days. The optional longer sign-in renews with activity for up to 30 days at a time, with a fresh sign-in required after 90 days.
 2. Open **Models**, check the account name and provider address, then enter a limited API key. Check **Remember key on this device** and choose **Save settings**. A working temporary key can be remembered without pasting it again. A guest must first sign in and add a key to that account.
 3. Reopen **Models** to see whether the key is temporary or remembered and when it expires. A remembered key stays encrypted for up to one year. It works after signing back into the same account in the same browser, including after a server restart. A separate browser, cleared cookies or deleted site data will require reconnecting.
-4. Choose **Forget key** in Models to remove that key. Under **Account & settings → Devices & keys**, check other sign-ins and enter your password to disconnect other sessions and remove saved keys on other browsers. Revoke a compromised key at its provider too.
+4. To use different keys for Prompt and Character with the same provider and model, give each a separate name in **Connection details**. Choosing **Discard replacement** keeps the original key. **Forget key** removes it.
+5. Open **Account & settings → Devices & keys** to see saved keys and sign-ins. If a connection disappeared from Models, **Forget all keys here** removes this account’s remembered keys in this browser. **Disconnect other devices** signs out other sessions and removes keys on other browsers, including ones that lost their cookies. Both actions require your password. Revoke a compromised key at its provider too.
 
 Leave both boxes off on shared computers. Sign out before leaving. Clearing a browser's cookies can make encrypted records inaccessible. Use **Devices & keys** after signing in again to remove those records. See the [key security plan](docs/key-security.md).
 
@@ -143,3 +144,5 @@ In the review dialog, expand **Use the optional MCP connection**. Copy the bridg
 ## Verify locally
 
 Run `node --test test/*.test.mjs` in this folder. The tests cover the private world, HTTP sessions, studio schema, moderated publishing, discovery, hosted origin boundaries, community, model adapters and MCP exchange. They use local fixtures. Live accounts, billing and real reverse proxies require independent verification.
+
+For an optional browser check, install Google Chrome and make Playwright available to Node (for example, `npm install --no-save --package-lock=false playwright`). Run `node test/connection-browser.mjs` to test key consent, recovery, competing tabs and idle refreshes with isolated browser profiles and a simulated provider.

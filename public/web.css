@@ -165,8 +165,6 @@ body.theater{overflow:hidden}
 .device-counts{margin:0}
 .device-counts div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line,#dcdde8)}
 .device-counts dd{font-weight:700;font-variant-numeric:tabular-nums}
-.device-warning{margin-top:6px;border-radius:12px;padding:14px;background:var(--paper)}
-.device-warning p{margin:6px 0 12px}
 .web-form pre{white-space:pre-wrap;max-height:230px;overflow:auto;background:var(--paper);font-family:inherit}
 .issue{color:#ad2b35}
 .web-dialog .web-act{justify-content:flex-end}

@@ -16,17 +16,12 @@ export const canRenew=(action,path,data)=>action?!passive.has(action)&&data?.bac
 
 export function createKeyStore(network,{timer=true}={}){
   const entries=new Map()
-  // A browser that rejects Set-Cookie can still roll back its own save.
-  // This short-lived receipt permits deletion only, never decryption.
-  const unconfirmed=new Map()
   const vault=network.keyVault
   function drop(owner){
     for(const [id,row] of entries)if(row.owner===owner)entries.delete(id)
-    for(const [id,row] of unconfirmed)if(row.owner===owner)unconfirmed.delete(id)
   }
   function purge(){
     const now=Date.now()
-    for(const [id,row] of unconfirmed)if(row.until<=now)unconfirmed.delete(id)
     for(const [id,row] of entries){
       if(row.until<=now||(!row.owner.startsWith('guest-')&&network.actor(row.owner)?.status!=='active'))entries.delete(id)
     }
@@ -39,33 +34,32 @@ export function createKeyStore(network,{timer=true}={}){
     const row=entries.get(config.keyId)
     if(row&&row.until>Date.now()&&row.owner===owner&&row.destination===destination(config))return row
   }
-  function find(owner,config,device){
+  function find(owner,config,device,confirm=false){
     const entry=temporary(owner,config)
     if(entry||!device)return entry
     const actor=network.actor(owner)
-    if(actor?.status==='active')return vault.read(actor.id,device,config.keyId,destination(config))
+    if(actor?.status==='active')return vault.read(actor.id,device,config.keyId,destination(config),confirm)
   }
   return {
     drop,
-    close(){if(sweep)clearInterval(sweep);entries.clear();unconfirmed.clear()},
+    close(){if(sweep)clearInterval(sweep);entries.clear()},
     handle(path,owner,device,data,config,setDevice){
       const actor=network.actor(owner)
       const account=actor?.status==='active'?actor.id:''
       if(data.expectedUserId!==undefined&&data.expectedUserId!==account)throw Error(accountChanged)
       if(path==='/api/key/status'){
-        const entry=find(owner,config,device)
-        if(entry?.remembered)unconfirmed.delete(config.keyId)
+        const entry=find(owner,config,device,true)
         return entry?{valid:true,remembered:!!entry.remembered,expiresAt:entry.until}:{valid:false}
       }
       if(path==='/api/key/forget'){
-        const pending=unconfirmed.get(config.keyId)
-        if(temporary(owner,config))entries.delete(config.keyId)
-        else if(account&&pending?.owner===owner&&pending.until>Date.now()&&pending.destination===destination(config)){
-          vault.discard(account,config.keyId)
-          unconfirmed.delete(config.keyId)
+        const row=entries.get(config.keyId)
+        if(row){
+          if(row.owner!==owner||row.destination!==destination(config))return {ok:false,status:'inaccessible'}
+          entries.delete(config.keyId)
+          return {ok:true,status:'deleted'}
         }
-        else if(account)vault.forget(account,device,config.keyId,destination(config))
-        return {ok:true}
+        const status=account?vault.forget(account,device,config.keyId,destination(config),owner):'absent'
+        return {ok:status!=='inaccessible',status}
       }
       if(path!=='/api/key')throw Error('Unknown key operation.')
       if(typeof config.provider!=='string'||!config.provider||config.provider.length>32||
@@ -77,9 +71,7 @@ export function createKeyStore(network,{timer=true}={}){
       if(!owner||config.access!=='api'||typeof key!=='string'||!/^[!-~]{1,4096}$/.test(key.trim()))
         throw Error('Check the access method and key.')
       if(remember){
-        const {device:secret,...info}=vault.save(account,device,destination(config),key.trim())
-        if(unconfirmed.size>=1024)unconfirmed.delete(unconfirmed.keys().next().value)
-        unconfirmed.set(info.keyId,{owner,until:Date.now()+120000,destination:destination(config)})
+        const {device:secret,...info}=vault.save(account,device,destination(config),key.trim(),owner)
         setDevice(secret,deviceSeconds)
         return info
       }
@@ -96,6 +88,11 @@ export function createKeyStore(network,{timer=true}={}){
       if(action==='devices'){
         vault.sweep()
         return {...vault.counts(actor.id,device),sessions:network.countOtherSessions(owner)}
+      }
+      if(action==='forgetDeviceKeys'){
+        if(data.confirm!==true)throw Error('Confirm before forgetting keys on this device.')
+        const deletedIds=network.forgetDeviceKeys(owner,data.password,device)
+        return {ok:true,deleted:deletedIds.length,deletedIds}
       }
       if(action!=='disconnectOthers'||data.confirm!==true)throw Error('Confirm before disconnecting other devices.')
       const sessions=network.disconnectOtherSessions(owner,data.password,device)

@@ -112,14 +112,14 @@ export class Community extends DurableObject {
       if (action==='revision') return json({revision:this.revision})
       const ip=request.headers.get('cf-connecting-ip')||'local'
       if (!this.allow(ip,180) ||
-          (['login','register','disconnectOthers'].includes(action) && !this.allow('auth:'+ip,12)) ||
+          (['login','register','disconnectOthers','forgetDeviceKeys'].includes(action) && !this.allow('auth:'+ip,12)) ||
           (action==='register' && !this.allow('registrations',20))) return error('Try again in a minute.',429)
       const data=await payload(request,action?600000:path==='/api/complete'?400000:96000)
       const token=cookieValue(request.headers.get('cookie'),cookie)
       const device=cookieValue(request.headers.get('cookie'),deviceCookie)
       const response=action?await this.community(action,data,token,device):
         await this.provider(path,data,token,request.signal,device)
-      if(response.ok&&token&&canRenew(action,path,data)){
+      if(response.ok&&!request.signal.aborted&&token&&canRenew(action,path,data)){
         const seconds=this.network.renewSession(token)
         if(seconds)response.headers.append('Set-Cookie',cookieLine(cookie,token,seconds))
       }
@@ -134,9 +134,9 @@ export class Community extends DurableObject {
     const actor=this.network.actor(token)
     const context={personal:false,publicWeb:true,shared:true,localAI:false,locked:!!actor&&actor.status!=='active',deviceKeys:true}
     if (action==='context') return json({userId:actor?.id,handle:actor?.handle,...context})
-    if (action==='devices'||action==='disconnectOthers') {
+    if (['devices','disconnectOthers','forgetDeviceKeys'].includes(action)) {
       const result=this.keys.devices(action,token,device,data)
-      if(action==='disconnectOthers')this.revision=crypto.randomUUID()
+      if(action!=='devices')this.revision=crypto.randomUUID()
       return json(result)
     }
     if (context.locked && ['visit','impression','release'].includes(action)) return error('Sign in with an active account.',403)

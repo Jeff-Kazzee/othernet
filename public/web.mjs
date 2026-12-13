@@ -141,7 +141,7 @@ function sheet(title,html,accept='Continue',check){
     b.disabled=true
     try{
      const raw=Object.fromEntries(new FormData(form))
-     const answer=check?await check(raw,form):raw
+     const answer=check?await check(raw,form,e.submitter):raw
      if(answer){value=answer;dlg.close()}
     }catch(err){form.querySelector('.issue').textContent=err.message}
     finally{b.disabled=false}
@@ -164,7 +164,7 @@ async function auth(type='login'){
   '<label>Handle<input required autofocus name="handle" maxlength="24" minlength="3" pattern="[A-Za-z0-9_]{3,24}" placeholder="3 to 24 letters, numbers or underscores" autocomplete="username"></label>'+
   '<label>Password<input type="password" required name="password" minlength="8" maxlength="128" autocomplete="'+(register?'new-password':'current-password')+'" placeholder="At least 8 characters"></label>'+
   (needCode?'<label>'+(op?'Setup code':'Invitation or setup code')+'<input name="code" required autocomplete="off" spellcheck="false"></label>':'')+
-  (state.deviceKeys?'<label class="tickline login-retention"><input type="checkbox" name="staySignedIn" autocomplete="off"><span>Stay signed in on this device<small>30 days of inactivity, up to 90 days total. Leave this off on shared computers.</small></span></label>':'')+
+  (state.deviceKeys?'<label class="tickline login-retention"><input type="checkbox" name="staySignedIn" autocomplete="off"><span>Stay signed in on this device<small>Sign-in lasts 7 days by default. Check this box for up to 30 days of inactivity and 90 days total. Always sign out on shared computers.</small></span></label>':'')+
   (register?'<label class="tickline"><input required name="agree" type="checkbox"> I’m 18 or older and agree to the <a href="#/rules" target="_blank" rel="noopener" class="text-link">community rules</a>.</label>':'')+
   (register?swap('login','Already registered? Sign in'):
    (open?swap('join',personal?'Create a local profile':'Create an account'):'')+swap('register','Use an invitation or setup code')),
@@ -227,15 +227,25 @@ async function manageDevices(){
   '<div><dt>Other sign-ins</dt><dd>'+sessions+'</dd></div></dl>'
  const info='<p>Signed in as <b>@'+esc(state.me.handle)+'</b>. Signing out clears temporary keys. Keys you chose to remember stay encrypted for this browser.</p>'+
   counts+'<p>Choose <b>Forget key</b> in Models to remove a key here. To stop all use of a key, revoke it with the provider.</p>'
- if(!elsewhere&&!sessions){
-  if(await sheet('Devices & keys',info,'Open Models'))return showModels()
-  return
- }
- const confirm=await sheet('Devices & keys',info+
-  '<div class="device-warning"><b>Disconnect other devices</b><p>Sign out every other session and remove your saved keys from other browsers, including browsers with cleared cookies. This browser stays signed in.</p>'+
-  '<label>Current password<input required type="password" name="password" autocomplete="current-password" maxlength="128"></label></div>',
-  'Disconnect other devices',({password})=>api('disconnectOthers',{expectedUserId,confirm:true,password}))
- if(confirm)toast('Other sign-ins and saved keys on other devices were removed.')
+ const choice=await sheet('Devices & keys',info+
+  (here?'<button class="soft" type="submit" value="here">Forget all keys here…</button>':'')+
+  (elsewhere||sessions?'<button class="soft" type="submit" value="others">Disconnect other devices…</button>':''),
+  'Open Models',(_,form,button)=>button?.value||'models')
+ if(!choice)return
+ if(choice==='models')return showModels()
+ const local=choice==='here'
+ const result=await sheet(local?'Forget all keys here?':'Disconnect other devices?',
+  '<p>'+(local?'Remove every key saved for this account in this browser, including keys missing from Models. You’ll stay signed in. Other browsers keep their keys.':
+    'Sign out every other session and remove your saved keys from other browsers, including browsers with cleared cookies. This browser stays signed in.')+'</p>'+
+  '<label>Current password<input required type="password" name="password" autocomplete="current-password" maxlength="128"></label>',
+  local?'Forget all keys here':'Disconnect other devices',({password})=>{
+   const body={expectedUserId,confirm:true,password}
+   return local?models.forgetDeviceKeys(()=>api('forgetDeviceKeys',body)):api('disconnectOthers',body)
+  })
+ if(!result)return
+ if(!local)return toast('Other sign-ins and saved keys on other devices were removed.')
+ toast(result.preferencesSaved===false?'Saved keys removed. Some connection settings could not be updated.':
+  result.deleted?'Saved keys removed from this browser.':'No saved keys remained in this browser.')
 }
 function account(node){
  const me=state.me
@@ -478,7 +488,7 @@ function impressions(){
  main.querySelectorAll('[data-project]').forEach(n=>observer.observe(n))
  return ()=>{observer.disconnect();timers.forEach(clearTimeout)}
 }
-async function render(){
+async function render(snapshot){
  const run=++cycle
  closeMenu()
  cleanup?.();cleanup=null
@@ -491,7 +501,7 @@ async function render(){
  const openModels=route==='models'
  if(openModels)route=''
  try{
-  const snap=stateFor(await api('state'))
+  const snap=snapshot??stateFor(await api('state'))
   if(run!==cycle)return
   state=snap;userKey=state.me?.id
   models.setContext({userId:userKey,handle:state.me?.handle,shared:state.shared,localAI:state.localAI,deviceKeys:state.deviceKeys})
@@ -724,8 +734,8 @@ async function checkUpdates(){
   const s=await api('state',{background:true})
   if(version!==cycle)return
   if(s.me?.id!==userKey)return location.reload()
-  if(s.me?.role!==state.me?.role||s.me?.status!==state.me?.status)return render()
-   if(['','go','tab','find','make','templates','layout-remix','remix','edit','admin','receive','private'].includes(route))return
+  if(s.me?.role!==state.me?.role||s.me?.status!==state.me?.status)return render(stateFor(s))
+  if(['','go','tab','find','make','templates','layout-remix','remix','edit','admin','receive','private'].includes(route))return
   const updated=stateFor(s)
   const signature=a=>JSON.stringify([a.projects.map(p=>[p.release,p.spotlight]),a.people.map(u=>[u.id,u.bio]),a.comments.map(v=>v.id),
     a.mine.map(m=>[m.id,m.live,m.quarantined,m.last?.status]),a.items.map(i=>[i.id,i.status]),a.notifications.map(n=>[n.id,n.read])])
@@ -736,7 +746,7 @@ async function checkUpdates(){
   const before=$('address')?.value
   const mode=selectedMode
   const inbox=route==='inbox'&&main.querySelector('[data-pe="tab"][aria-pressed="true"]')?.dataset.id
-  await render()
+  await render(updated)
   if(inbox==='review')main.querySelector('[data-pe="tab"][data-id="review"]')?.click()
   if(before!==undefined&&main.querySelector('.bar-area'))main.querySelector('.bar-area').outerHTML=searchBar(mode,before)
  }catch{}finally{refreshing=false}
