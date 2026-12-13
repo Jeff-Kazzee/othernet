@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "othernet",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "minify": true,
+  "build": { "command": "node build.mjs", "watch_dir": "../public" },
+  "routes": [
+    { "pattern": "othernet.jeffkazzee.dev", "custom_domain": true },
+    { "pattern": "othernet-player.jeffkazzee.dev", "custom_domain": true }
+  ],
+  "vars": {
+    "APP_ORIGIN": "https://othernet.jeffkazzee.dev",
+    "PLAYER_ORIGIN": "https://othernet-player.jeffkazzee.dev"
+  },
+  "durable_objects": { "bindings": [{ "name": "COMMUNITY", "class_name": "Community" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Community"] }],
+  "observability": { "enabled": false }
+}

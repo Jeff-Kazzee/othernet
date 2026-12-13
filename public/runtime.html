@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Othernet page</title>
+<style>
+  html, body, iframe { width:100%; height:100%; border:0; margin:0; display:block }
+  body { display:grid; place-items:center; background:white }
+  iframe { min-height:0; min-width:0 }
+  button { font:600 16px system-ui; padding:.75em 1em; border:0; border-radius:1em; cursor:pointer }
+</style>
+<body>
+<script>
+'use strict'
+// The outer frame runs only this file. The app gives it a private port after
+// load. Render each replacement in a fresh, separately sandboxed child. That
+// child never receives the app port and cannot call into this opaque origin.
+let app,child,events,version
+window.addEventListener('message',e=>{
+ if(!app&&e.source===parent&&parent!==window&&e.data==='othernet:runtime'&&e.ports.length===1){
+  app=e.ports[0]
+  app.onmessage=render
+  app.postMessage({event:'ready'})
+  return
+ }
+ // The first script in the child transfers this port before any authored
+ // code can run. Ignore all subsequent window messages from the document.
+ if(!child||events||e.source!==child.contentWindow||e.origin!=='null'||e.data!=='othernet:events'||e.ports.length!==1)return
+ events=e.ports[0]
+ const current=events
+ events.onmessage=({data})=>{
+  if(events===current)app.postMessage({...data,version})
+ }
+})
+
+function render({data}){
+ if(!Number.isSafeInteger(data?.version)||data.version<=version)return
+ version=data.version
+ events?.close()
+ events=child=null
+ document.body.replaceChildren()
+ if(data.source===null){
+  const button=document.createElement('button')
+  button.textContent='Restart page'
+  button.onclick=e=>{if(e.isTrusted)app.postMessage({event:'resume',version})}
+  document.body.append(button)
+  return
+ }
+ if(typeof data.source!=='string'||data.source.length>36000)return
+ const page=document.createElement('iframe')
+ child=page
+ page.title='Interactive page'
+ page.setAttribute('sandbox','allow-scripts')
+ page.referrerPolicy='no-referrer'
+ page.credentialless=true
+ let loaded=false
+ page.onload=()=>{
+  if(child!==page)return
+  if(loaded){
+   events?.close()
+   events=child=null
+   page.remove()
+   document.body.textContent='This page tried to leave Othernet.'
+   app.postMessage({event:'error',message:'Use a link to change pages in Othernet.',version})
+  }
+  loaded=true
+ }
+ // Only the child parses user HTML. The prepended, fixed script installs
+ // trusted click and error listeners before the first authored element.
+ const setup='('+install.toString()+')('+[!!data.menu,!!data.escape].join(',')+')'
+ const html=data.source.replace(/^\s*<!doctype\s+html\s*>/i,'')
+ page.srcdoc='<!doctype html><script>'+setup+'<\/script>'+html
+ document.body.append(page)
+}
+
+// Serialized into the untrusted child. No application data, host connection,
+// or listener for messages exists in that document. Bind the private sender
+// before page code starts, and forward only real gestures and one error.
+function install(menu,escape){
+ 'use strict'
+ const channel=new MessageChannel()
+ const send=channel.port1.postMessage.bind(channel.port1)
+ parent.postMessage('othernet:events','*',[channel.port2])
+ document.currentScript.remove()
+ // Block additional browser transports that aren't normal fetches.
+ for(const name of ['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection','PresentationRequest']){
+  try{Object.defineProperty(window,name,{value:undefined,writable:false,configurable:false})}catch{}
+ }
+ let reported=false
+ const report=message=>{
+  if(reported)return
+  reported=true
+  send({event:'error',message:typeof message==='string'?message.slice(0,240):'Page script failed.'})
+ }
+ addEventListener('error',e=>{if(e.isTrusted&&e.message)report(e.message)},true)
+ addEventListener('unhandledrejection',e=>{if(e.isTrusted)report(e.reason?.message||e.reason)},true)
+ if(escape)addEventListener('keydown',e=>{
+  if(e.isTrusted&&!e.repeat&&e.key==='Escape')send({event:'escape'})
+ },true)
+ if(menu)addEventListener('contextmenu',e=>{
+  if(!e.isTrusted)return
+  e.preventDefault()
+  send({event:'context',x:e.clientX,y:e.clientY,selection:String(getSelection()).slice(0,400)})
+ },true)
+ const closest=Function.call.bind(Element.prototype.closest)
+ const get=Function.call.bind(Element.prototype.getAttribute)
+ const prevent=Function.call.bind(Event.prototype.preventDefault)
+ const visible=Function.call.bind(Object.getOwnPropertyDescriptor(HTMLElement.prototype,'innerText').get)
+ const link=e=>{
+  const a=e.target instanceof Element&&closest(e.target,'a[href],area[href]')
+  if(!a)return
+  prevent(e)
+  if(!e.isTrusted||e.type!=='click'||e.button!==0)return
+  const href=get(a,'href').trim()
+  if(!href||href.length>2000||/[\u0000-\u001f\u007f\\]/.test(href))return
+  // A relative hash in srcdoc otherwise resolves against the outer URL.
+  if(href.startsWith('#')){
+   location.hash=href
+   return
+  }
+  // Never resolve against the player URL. The host owns the synthetic
+  // address, and only needs the authored reference and visible link text.
+  const label=a instanceof HTMLElement?visible(a).replace(/\s+/g,' ').trim().slice(0,160):''
+  send({event:'navigate',href,label})
+ }
+ addEventListener('click',link,true)
+ addEventListener('auxclick',link,true)
+}
+</script>
+</body>
+</html>

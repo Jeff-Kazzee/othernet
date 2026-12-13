@@ -1,0 +1,10 @@
+node_modules/
+.env*
+*.log
+.DS_Store
+.othernet/
+.wrangler/
+.dev.vars*
+*.sqlite*
+*.operator.txt
+/output/Othernet-Windows-*.zip

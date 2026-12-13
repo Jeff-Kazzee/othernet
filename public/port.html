@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Othernet · Port Echo</title>
+<link rel="icon" href="/globe.svg">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/models.css">
+</head>
+<body>
+<header class="head"><div class="wrap top">
+<a class="wordmark" href="/"><img src="/globe.svg" alt="" width="34" height="34">Othernet</a>
+<nav id="nav" aria-label="Explore Port Echo"></nav>
+<div class="tools" id="tools"></div>
+</div></header>
+<div class="wrap layout">
+<main>
+<section id="console" aria-label="Prompt and search">
+<div class="modebar"><div id="modes" role="group" aria-label="Bar action"></div><div id="active"></div></div>
+<div id="scope"></div>
+<form id="bar"><input id="query" type="text" autocomplete="off" maxlength="1000" placeholder="Search the fictional web" aria-label="Search the fictional web"><button id="go" class="primary"></button></form>
+<div id="answer" aria-live="polite"></div>
+</section>
+<div id="content"><p>Opening Port Echo…</p></div>
+</main>
+<aside id="sidebar" aria-label="World controls"></aside>
+</div>
+<div id="actions" popover aria-label="Context actions"></div>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/app.mjs"></script>
+</body></html>

@@ -1,0 +1,77 @@
+body.net-open{--bar:54px;background:#f7f8fb}
+body.net-open #play-web{inset:var(--bar) 0 0;height:calc(100dvh - var(--bar));width:100%;max-width:none;box-shadow:none;border:none;border-radius:0}
+body.net-open #playing{margin:0;padding:0}
+body.net-hidden{--bar:0px}
+.net-open .world-button,.net-hidden #netbar,#net-show,#netbar [hidden]{display:none}
+.net-hidden #net-show{display:grid;place-items:center;position:fixed;top:9px;right:10px;width:36px;height:36px;border-radius:50%;background:#fff;border:1px solid #bac3df;box-shadow:0 1px 12px #10193433;opacity:.7}
+.net-hidden #net-show:hover{opacity:1}
+#netbar{inset:0 0 auto;position:fixed;z-index:19;height:var(--bar);display:flex;align-items:center;gap:14px;padding:0 14px;background:#fff;border-bottom:1px solid #161d3717;box-shadow:0 1px 7px #1318370a;color:#33384b;font:500 14px/1.35 "Segoe UI",system-ui,sans-serif}
+#netbar :is(a,button),.net-controls,.net-address,.net-caption,.net-modes,.net-status{display:flex;align-items:center}
+.net-controls{gap:3px}
+#netbar :is(a,button){justify-content:center;gap:7px;padding:0 8px;min-height:34px;border-radius:9px;white-space:nowrap}
+#netbar :is(a,button):hover{color:#2946bf;background:#eef1fb}
+#netbar .net-home{margin-right:6px;padding-inline:2px}
+#netbar .ic{width:18px;height:18px}
+.net-forward .ic{transform:rotate(180deg)}
+.net-address{flex:1;min-width:0;height:38px;border:1px solid #e2e5ed;border-radius:14px;background:#f2f4f8;padding:0 5px;position:relative}
+.net-address:focus-within{border-color:#637be6;background:white;box-shadow:0 0 0 3px #435dd414}
+#netbar #net-host{display:block;max-width:32%;overflow:hidden;text-overflow:ellipsis;color:#313c5a;font-weight:650;min-height:28px;padding:0 12px}
+#netbar input{flex:1;outline:none;border:none;border-left:1px solid #c6ccdc;min-width:0;font:inherit;font-size:15px;height:20px;color:#151b34;background:none;padding:0 13px}
+#netbar input::placeholder{color:#687186;opacity:1}
+#netbar .net-send{border-radius:10px;min-height:28px;width:30px;padding:0;background:#304ac1;color:#fff}
+#netbar .net-send:hover{background:#22389e;color:white}
+#netbar #net-ai{color:#304ac1;font-weight:650;padding-inline:10px}
+#netbar .net-save{border:1px solid #d9dde8;margin:0 3px}
+#net-options,.net-status{position:absolute;padding:9px;border-radius:16px;box-shadow:0 18px 50px #10153238;border:1px solid #e1e4ef;background:white;max-height:calc(100dvh - 74px);overflow:auto}
+#net-options{left:0;top:calc(100% + 6px);width:100%;min-width:min(450px,80vw);max-width:930px}
+#netbar #net-options :is(a,button):not(.net-modes button){width:100%;white-space:normal;justify-content:flex-start;gap:13px;padding:9px 12px;text-align:left;overflow-wrap:anywhere}
+.net-modes{gap:5px;flex-wrap:wrap;padding:2px 2px 7px;border-bottom:1px solid #e4e6ee}
+#netbar .net-modes button.current{background:#e8ecff;color:#253eb1;font-weight:650}
+#net-answer{position:absolute;top:calc(100% + 7px);left:50%;transform:translateX(-50%);width:min(660px,100% - 20px);max-height:calc(100dvh - var(--bar) - 20px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;background:#fff;border:1px solid #e1e4ef;border-radius:16px;padding:0 clamp(16px,4vw,26px) 18px;box-shadow:0 18px 50px #10153238;outline:none}
+.net-answer-heading{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:white;padding:9px 0;gap:12px;border-bottom:1px solid #eceef4;color:#304ac1;font-size:13px}
+#net-answer h2{font-size:20px;line-height:1.3;letter-spacing:-.02em;margin:18px 0 10px;color:#171e35}
+#net-answer p{white-space:pre-wrap;margin:0 0 16px;font-size:16px;font-weight:400;line-height:1.55;user-select:text;color:#252d41}
+#net-answer small{color:#626b80;font-size:12px}
+.net-caption{justify-content:space-between;color:#626b80;font-size:13px;font-weight:650;padding:10px 12px 6px;gap:5px;overflow-wrap:anywhere}
+.net-caption small{white-space:nowrap;font-weight:500}
+#net-options .net-help{color:#2946bf;font-size:13px;border-top:1px solid #eceef4;margin-top:4px}
+#netbar .net-status{top:calc(100% + 10px);left:50%;transform:translateX(-50%);width:max-content;max-width:min(calc(100% - 24px),720px);gap:8px;padding:7px 10px 7px 16px;overflow-wrap:anywhere}
+#netbar .net-status button span{color:#2946bf;font-weight:650}
+#netbar .net-status span:has(small){font-weight:650;padding:3px 6px}
+#netbar .net-status small{display:block;margin-top:2px;color:#606b82;font-size:12px;font-weight:400}
+#netbar .net-status time,#netbar .net-status button{flex-shrink:0}
+#netbar .net-status time{font-variant-numeric:tabular-nums;color:#566284}
+#netbar .net-status i{width:16px;height:16px;flex:none;border-radius:50%;border:2px solid #c5cee9;border-top-color:#263fbb;animation:net-spin .9s linear infinite}
+@keyframes net-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#netbar .net-status i{animation:none}}
+.web-dialog:has(.net-code){width:min(990px,95vw)}
+.web-dialog textarea.net-code{width:100%;height:60dvh;white-space:pre;font:14px/1.5 Consolas,monospace;tab-size:2}
+@media(max-width:1040px){
+ #netbar{gap:6px;padding:0 8px}
+ #netbar #net-ai span,#netbar .net-save span,#netbar .net-reload{display:none}
+ #netbar .net-save{margin:0;border:none}
+ #netbar #net-ai{padding-inline:8px}
+}
+@media(max-width:740px){
+ body.net-open:not(.net-hidden){--bar:48px}
+ #netbar :is(.net-forward,.net-back,.net-undo,.net-next,.net-save){display:none}
+ #netbar .net-home{margin:0;padding:0}
+ .net-home img{width:24px;height:24px}
+ #netbar .net-controls{gap:0}
+ #netbar #net-host{display:none}
+ #netbar input{padding:0 6px;font-size:16px;border:0}
+ #netbar input::placeholder{font-size:13px}
+ #netbar #net-options{position:fixed;inset:49px 5px auto;width:auto;min-width:0}
+ #netbar .net-modes button{font-size:13px;gap:4px;padding-inline:9px}
+ #netbar .net-modes svg{display:none}
+ #netbar .net-status{font-size:13px;gap:4px;padding:8px}
+ #netbar .net-status button{white-space:normal;padding:4px}
+}
+@media(min-width:505px) and (max-width:740px){
+ #netbar .net-back,#netbar .net-next{display:flex;padding-inline:6px}
+ #netbar #net-host{display:block;font-size:12px;padding-inline:7px;max-width:42%}
+ #netbar input{border-left:1px solid #c6ccdc;padding-left:9px}
+ #netbar .net-address:focus-within #net-host{display:none}
+ #netbar .net-address:focus-within input{border-left:none}
+}
+@media(max-width:380px){#netbar #net-ai{display:none}}
