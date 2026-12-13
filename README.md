@@ -1,6 +1,6 @@
 # Othernet
 
-[Open Othernet](https://othernet.jeffkazzee.dev/) · [Download for Windows x64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-x64.zip) · [Search Elsewhere](https://othernet.jeffkazzee.dev/#/find) · [Host your own community](docs/cloudflare.md)
+[Open Othernet](https://othernet.jeffkazzee.dev/) · [Download for desktop](https://othernet.jeffkazzee.dev/#/download) · [Search Elsewhere](https://othernet.jeffkazzee.dev/#/find) · [Host your own community](docs/cloudflare.md)
 
 Othernet is a simulated internet. Start on a working sequencer, follow a link to a skate park, or type a made-up address into the bar. With a model connected, search for “hotels on the moon” and choose a result. The model builds a whole site you can use, explore and change with another prompt.
 
@@ -12,11 +12,19 @@ The host processes your requests and key. Saving a new preset key checks the pro
 
 Each search and each newly generated page uses a separate request. In **Models**, you can opt into automatic generation for addresses you enter and links you click. Your provider may charge for each request. **Othernet menu → AI usage** shows the last 20 requests in this tab and token counts when reported. Reloading or changing accounts clears the list. Check your provider for actual charges and plan limits.
 
-### Install on Windows
+### Download for desktop
 
-1. [Download Othernet for Windows x64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-x64.zip) and choose **Extract All**. The ZIP includes Node.js.
-2. Open the extracted folder. Double-click **Install Othernet.cmd** to add Othernet to your Start menu, or **Start Othernet.cmd** to run it without installing. Neither option requires administrator access.
-3. Keep the server window open. If your browser does not open, visit [http://127.0.0.1:4497/](http://127.0.0.1:4497/). Press **Ctrl+C** in the server window to stop Othernet.
+Choose a ZIP for your processor and extract the entire archive. Each package includes Node.js. You can play without administrator access.
+
+| System | Downloads | Start Othernet |
+| --- | --- | --- |
+| Windows 10 or later | [Intel / AMD x64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-x64.zip) · [ARM64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-arm64.zip) | Double-click **Install Othernet.cmd** for a Start menu shortcut or **Start Othernet.cmd** for portable mode. |
+| macOS 13.5 or later | [Apple silicon](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-macOS-arm64.zip) · [Intel](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-macOS-x64.zip) | Open **Start Othernet.command** or run `sh "./Start Othernet.command"` in Terminal from the extracted Othernet folder. |
+| Linux with glibc 2.28 or later | [Intel / AMD x64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Linux-x64.zip) · [ARM64](https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Linux-arm64.zip) | Use `unzip` and run `./start-othernet.sh` in the extracted Othernet folder. |
+
+Check **About This Mac** for your Mac’s chip, **Settings → System → About** on Windows, or `uname -m` on Linux. See the [Node.js platform requirements](https://github.com/nodejs/node/blob/v26.14.0/BUILDING.md#platform-list).
+
+Keep the server window open. If your browser does not open, visit [http://127.0.0.1:4497/](http://127.0.0.1:4497/). Press **Ctrl+C** in the server window to stop Othernet. On phones and tablets, [play in the browser](https://othernet.jeffkazzee.dev/).
 
 See [release notes and checksums](https://github.com/Jeff-Kazzee/othernet/releases/latest) or [installation and updates](docs/install.md).
 
@@ -34,9 +42,9 @@ Open [http://127.0.0.1:4397/](http://127.0.0.1:4397/). No package installation, 
 
 Local copies support custom endpoints, personal Codex sign-in and manual client handoffs. Your local profiles and saved projects live in `.othernet/` beside the source. Keep that directory private. A community account is separate. Only projects you explicitly share can reach a community.
 
-### Build a portable Windows copy
+### Build desktop releases
 
-On Windows x64 with the official **Node v26.14.0** binary, run `npm run pack:windows`. This verifies the pinned runtime and downloads its license. Extract `output/Othernet-Windows-x64.zip` and open **Install Othernet.cmd** for a per-user installation or **Start Othernet.cmd** for a portable copy. This build includes Node and uses [port 4497](http://127.0.0.1:4497/). See [installation and updates](docs/install.md).
+Use `npm run pack:desktop` with Node.js 22.16+ and `tar` on PATH for all six ZIPs. For one target, run `node pack.mjs Linux-x64` or `npm run pack:windows` for Windows x64. The packager verifies the official Node.js v26.14.0 binaries or archives and license against pinned SHA-256 values. It uses an explicit file list and writes to `output/`. [Installation and updates](docs/install.md) covers the per-user data folders.
 
 ## Keep your connection after a restart
 

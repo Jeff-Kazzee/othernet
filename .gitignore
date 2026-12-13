@@ -8,3 +8,5 @@ node_modules/
 *.sqlite*
 *.operator.txt
 /output/Othernet-Windows-*.zip
+/output/Othernet-macOS-*.zip
+/output/Othernet-Linux-*.zip

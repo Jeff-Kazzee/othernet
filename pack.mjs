@@ -1,5 +1,6 @@
-// Build a personal Windows copy from a fixed runtime and an explicit file list.
-// The only remote input is the matching upstream Node.js license.
+// Ship one app allowlist with a verified runtime for each desktop target.
+// Runtime checksums come from https://nodejs.org/dist/v26.14.0/SHASUMS256.txt
+import { execFileSync } from 'node:child_process'
 import { readFileSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
@@ -10,8 +11,15 @@ import { appFiles, installedFiles } from './install.mjs'
 const root = dirname(fileURLToPath(import.meta.url))
 const runtime = {
   version:'v26.14.0',
-  binary:'14c768f33959dd5678c37be4d8c31784f6821dedd3b7fe49831858d6d1345623',
   license:'8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c'
+}
+export const targets = {
+  'Windows-x64':'14c768f33959dd5678c37be4d8c31784f6821dedd3b7fe49831858d6d1345623',
+  'Windows-arm64':'9293a4d810886722876081fb58cbc0eef998dbc680e49dbe05d7a38af5b909b3',
+  'macOS-arm64':'1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe',
+  'macOS-x64':'beb83702da2b17cef03a9b714ece776ccdc4cc424c21d6403e4f5d12d9a74ce8',
+  'Linux-x64':'a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c',
+  'Linux-arm64':'206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7'
 }
 const sha = data => createHash('sha256').update(data).digest('hex')
 const windowsText = str => Buffer.from(str.replace(/\r?\n/g,'\r\n'))
@@ -42,25 +50,53 @@ function source(name) {
   return readFileSync(path)
 }
 
-export async function buildFiles() {
-  if (process.platform!=='win32' || process.arch!=='x64' || process.version!==runtime.version)
-    throw Error('Use the verified Windows x64 Node.js '+runtime.version+' runtime to package this release.')
-  const binary = readFileSync(process.execPath)
-  if (sha(binary)!==runtime.binary) throw Error('This runtime differs from the verified build.')
-  const files = new Map([
-    ['Start Othernet.cmd',windowsText(source('Start Othernet.cmd').toString())],
-    ['Install Othernet.cmd',windowsText(setup)],
-    ['Welcome.txt',windowsText(source('docs/install.md').toString())]
-  ])
-  for (const name of appFiles) files.set('app/'+name,source(name))
-  const response = await fetch('https://raw.githubusercontent.com/nodejs/node/'+runtime.version+'/LICENSE',
-    {redirect:'error',signal:AbortSignal.timeout(20000)})
-  if (!response.ok) throw Error('Could not read the official Node.js license.')
-  const license = Buffer.from(await response.arrayBuffer())
-  if (sha(license)!==runtime.license) throw Error('The upstream license has changed. Verify it before building.')
+async function verified(url,digest){
+  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(180000)})
+  if(!response.ok)throw Error('Unable to fetch '+url+' (HTTP '+response.status+')')
+  const data=Buffer.from(await response.arrayBuffer())
+  if(sha(data)!==digest)throw Error('Checksum mismatch for '+url)
+  return data
+}
+
+async function binaryFor(target){
+  const [os,arch]=target.split('-')
+  const dist='https://nodejs.org/dist/'+runtime.version+'/'
+  if(os==='Windows'){
+    if(process.platform==='win32'&&arch===process.arch&&process.version===runtime.version){
+      const local=readFileSync(process.execPath)
+      if(sha(local)!==targets[target])throw Error('Unexpected local Node.js binary.')
+      return local
+    }
+    return verified(dist+'win-'+arch+'/node.exe',targets[target])
+  }
+  const dir='node-'+runtime.version+'-'+(os==='macOS'?'darwin':'linux')+'-'+arch
+  const input=await verified(dist+dir+'.tar.gz',targets[target])
+  // Extract only the executable from the already verified upstream archive.
+  return execFileSync('tar',['-xOzf','-',dir+'/bin/node'],{input,maxBuffer:220*1024*1024,windowsHide:true})
+}
+
+let license
+export async function buildFiles(target='Windows-x64') {
+  if(!Object.hasOwn(targets,target))throw Error('Unknown desktop target.')
+  const binary=await binaryFor(target)
+  const windows=target.startsWith('Windows-')
+  const files=new Map()
+  const readText=name=>source(name).toString().replace(/\r\n/g,'\n')
+  if(windows){
+    files.set('Start Othernet.cmd',windowsText(readText('Start Othernet.cmd')))
+    files.set('Install Othernet.cmd',windowsText(setup))
+  }else{
+    const launcher=target.startsWith('macOS-')?'Start Othernet.command':'start-othernet.sh'
+    files.set(launcher,Buffer.from(readText('start-othernet.sh')))
+  }
+  const welcome=readText('docs/install.md')
+  files.set('Welcome.txt',windows?windowsText(welcome):Buffer.from(welcome))
+  for (const name of appFiles)files.set('app/'+name,Buffer.from(readText(name)))
+  license??=await verified('https://raw.githubusercontent.com/nodejs/node/'+runtime.version+'/LICENSE',runtime.license)
   files.set('runtime/LICENSE.txt',license)
-  files.set('runtime/node.exe',binary)
-  if (installedFiles.some(name=>!files.has(name))) throw Error('Installation manifest is incomplete.')
+  files.set(windows?'runtime/node.exe':'runtime/node',binary)
+  if (windows&&installedFiles.some(name=>!files.has(name))) throw Error('Installation manifest is incomplete.')
+  if(!windows)return new Map([...files].map(([name,data])=>['Othernet/'+name,data]))
   return files
 }
 
@@ -83,7 +119,9 @@ export function zip(files) {
     header.writeUInt32LE(data.length,22)
     header.writeUInt16LE(name.length,26)
     entry.writeUInt32LE(0x02014b50)
-    entry.writeUInt16LE(20,4)
+    const executable=/^Othernet\/(?:runtime\/node|Start Othernet\.command|start-othernet\.sh)$/.test(path)
+    entry.writeUInt16LE(0x0314,4)
+    entry.writeUInt32LE((executable?0o100755:0o100644)*65536,38)
     header.copy(entry,6,4)
     entry.writeUInt32LE(offset,42)
     parts.push(header,name,payload)
@@ -101,10 +139,13 @@ export function zip(files) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
-  const files=await buildFiles()
-  const archive=zip(files)
-  const target=join(root,'output','Othernet-Windows-x64.zip')
-  mkdirSync(dirname(target),{recursive:true})
-  writeFileSync(target,archive)
-  console.log(target+'\n'+files.size+' files, '+archive.length+' bytes\nSHA-256 '+sha(archive))
+  const selected=process.argv[2]==='--all'?Object.keys(targets):[process.argv[2]||'Windows-x64']
+  for(const name of selected){
+    const files=await buildFiles(name)
+    const archive=zip(files)
+    const target=join(root,'output','Othernet-'+name+'.zip')
+    mkdirSync(dirname(target),{recursive:true})
+    writeFileSync(target,archive)
+    console.log(name,files.size,'files',archive.length,'bytes',sha(archive))
+  }
 }

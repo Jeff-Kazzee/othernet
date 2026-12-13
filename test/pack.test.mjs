@@ -4,7 +4,8 @@ import {crc32,inflateRawSync} from 'node:zlib'
 import * as fs from 'node:fs'
 import {dirname,join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {zip} from '../pack.mjs'
+import {zip,targets,buildFiles} from '../pack.mjs'
+import {desktopDirectory} from '../server.mjs'
 import {installedFiles,appFiles,installFiles} from '../install.mjs'
 
 test('packaged application allowlist omits personal files and includes every shipped module dependency',()=>{
@@ -18,6 +19,38 @@ test('packaged application allowlist omits personal files and includes every shi
       const dep=match[1].startsWith('/')?'public'+match[1]:new URL(match[1],path).pathname.slice(new URL('../',import.meta.url).pathname.length)
       assert(appFiles.includes(dep),'Missing '+dep+' for '+name)
     }
+  }
+})
+
+test('all desktop targets have pinned runtimes and direct README downloads',async()=>{
+  const readme=fs.readFileSync(new URL('../README.md',import.meta.url),'utf8')
+  for(const os of ['Windows','macOS','Linux']){
+    for(const arch of ['x64','arm64']){
+      const key=os+'-'+arch
+      assert.match(targets[key],/^[0-9a-f]{64}$/)
+      assert.ok(readme.includes('https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-'+key+'.zip'))
+    }
+  }
+  assert.equal(new Set(Object.values(targets)).size,6)
+  await assert.rejects(buildFiles('unsupported'),/Unknown desktop target/)
+})
+
+test('desktop data stays outside Mac and Linux app updates and ignores relative XDG paths',()=>{
+  const home=join(tmpdir(),'Example Home')
+  assert.equal(desktopDirectory('darwin',home),join(home,'Library','Application Support','Othernet'))
+  assert.equal(desktopDirectory('linux',home,'relative'),join(home,'.local','share','othernet'))
+  assert.equal(desktopDirectory('linux',home,join(home,'data')),join(home,'data','othernet'))
+  assert.equal(desktopDirectory('win32',home),desktopDirectory('source',home))
+})
+
+test('only launchers and the bundled Unix runtime receive execute permission',()=>{
+  const files=['Othernet/runtime/node','Othernet/Start Othernet.command','Othernet/start-othernet.sh','Othernet/app/server.mjs','Othernet/Welcome.txt']
+  const bytes=zip(new Map(files.map(name=>[name,Buffer.from(name)])))
+  let offset=bytes.readUInt32LE(bytes.length-6)
+  for(const [index,path] of files.entries()){
+    assert.equal(bytes.readUInt8(offset+5),3)
+    assert.equal(bytes.readUInt32LE(offset+38)>>>16,index<3?0o100755:0o100644)
+    offset+=46+Buffer.byteLength(path)
   }
 })
 

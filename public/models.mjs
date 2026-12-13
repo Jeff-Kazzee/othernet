@@ -956,7 +956,7 @@ export function initModels({request,onChange,onClose}){
     typ.hidden=true;typ.value='';findModel.setAttribute('aria-expanded','false');
     options();listStatus(key);
   }
-  function loginUi({pending=false,message='',installed=false,browserId=''}={}){
+  function loginUi({pending=false,message='',installed=false,browserId='',desktop}={}){
     for(const key of roles){
       const area=id(key+'-login');
       if(!area)continue;
@@ -969,7 +969,9 @@ export function initModels({request,onChange,onClose}){
         const pair=document.createElement('details')
         pair.className='om-pair-help'
         pair.innerHTML='<summary>Use Codex already signed in on this computer</summary><p>This browser ID identifies the session you want to pair. Run this command in the Othernet folder. Pairing lasts up to seven days or until you switch accounts.</p><code></code><button type="button">Check pairing</button>'
-        pair.querySelector('code').textContent=(location.port==='4497'?'.\\runtime\\node.exe app\\server.mjs':'node server.mjs')+' --pair-codex '+browserId
+        const command=desktop==='darwin'?'sh "./Start Othernet.command"':desktop==='linux'?'sh ./start-othernet.sh':
+          desktop==='win32'?'.\\runtime\\node.exe app\\server.mjs':'node server.mjs'
+        pair.querySelector('code').textContent=command+' --pair-codex '+browserId
         pair.querySelector('button').onclick=checkLogin
         area.append(pair)
       }

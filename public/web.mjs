@@ -184,7 +184,8 @@ async function signInSheet(type,connecting){
  const personal=state.personal,open=personal||state.publicWeb
  const op=type==='operator',self=type==='join'&&open,register=type!=='login'
  const needCode=register&&!self
- const notice=op?'<p>Use the one-time setup code from this installation to create the administrator.</p><code>.othernet/world.sqlite.operator.txt</code>':
+ const dataDir=state.desktop==='darwin'?'~/Library/Application Support/Othernet':state.desktop==='linux'?'$XDG_DATA_HOME/othernet (default ~/.local/share/othernet)':'.othernet'
+ const notice=op?'<p>Use the one-time code from world.sqlite.operator.txt in this installation’s data folder.</p><code>'+dataDir+'</code>':
     self&&personal?'<p>Save private projects and AI preferences on this computer. Your online profile and your guest connections stay separate.</p>':
     self?'<p>Save a private draft or submit a site or game for review. Only approved releases go on the public web.</p>':
     register?'<p>Use an invitation or a setup code from this server.</p>':
@@ -234,9 +235,30 @@ function stateFor(s){
  s.unavailable.push(...s.admin?.projects?.filter(p=>hidden.has(p.id)).map(p=>p.slug)||[])
  return s
 }
-function windowsDownload(){
+function downloadButton(){
  if(!state.shared||!state.publicWeb)return ''
- return '<a class="win-download" href="https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-Windows-x64.zip" target="_blank" rel="noopener noreferrer" aria-label="Download for Windows x64 (ZIP)" title="Download Othernet for Windows x64 · ZIP">'+icon('download')+'<span>Download for Windows</span></a>'
+ return cmd('downloads','<span>Download</span>','download','desktop-download','Download Othernet for Windows, macOS or Linux')
+}
+function downloads(){
+ if(!state.shared||!state.publicWeb)return
+ const options=[
+  ['Windows','Windows 10 or later','Install Othernet.cmd',[['x64','Intel / AMD'],['arm64','ARM64']]],
+  ['macOS','macOS 13.5 or later','Start Othernet.command',[['arm64','Apple silicon'],['x64','Intel']]],
+  ['Linux','glibc 2.28 or later','./start-othernet.sh',[['x64','Intel / AMD'],['arm64','ARM64']]]
+ ]
+ const release='https://github.com/Jeff-Kazzee/othernet/releases/latest'
+ const dialog=document.createElement('dialog')
+ dialog.className='web-dialog downloads'
+ dialog.setAttribute('aria-labelledby','download-title')
+ dialog.innerHTML='<form method="dialog" class="web-head"><h2 id="download-title">Download Othernet</h2><button class="round" aria-label="Close">'+icon('close')+'</button></form>'+
+  '<p>Choose your computer’s processor. Each ZIP includes the app and Node.js.</p>'+
+  options.map(([os,requires,start,builds])=>'<section><h3>'+os+' <small>'+requires+'</small></h3><div>'+
+    builds.map(([arch,label])=>'<a href="'+release+'/download/Othernet-'+os+'-'+arch+'.zip" aria-label="Download '+os+' '+label+' ZIP" target="_blank" rel="noopener noreferrer">'+icon('download')+label+'</a>').join('')+
+    '</div><p>Extract and run <code>'+start+'</code></p></section>').join('')+
+  '<a class="text-link" target="_blank" rel="noopener noreferrer" href="'+release+'">Setup help and checksums ↗</a>'
+ document.body.append(dialog)
+ dialog.onclose=()=>dialog.remove()
+ dialog.showModal()
 }
 function makeContext(root){
  const conversation=crypto.randomUUID()
@@ -245,7 +267,7 @@ function makeContext(root){
   answerQuestion:(task,signal)=>promptModel({models:webModels,...task,request,sheet,api,purpose:'question',signal}),
   pause:()=>activePlayer?.pause(),
   shareProject:data=>shareProject(ctx,data),
-  models:showModels,windowsDownload,showUsage,canGenerate:()=>webWriter().provider!=='offline',
+  models:showModels,downloadButton,showUsage,canGenerate:()=>webWriter().provider!=='offline',
   writer:webWriter,webProfiles,setWebWriter,
   generate:(prompt,system)=>promptModel({models:webModels,prompt,system,request,sheet,api,conversation,purpose:'studio'}),
   canCastGenerate:()=>models.get('cast').provider!=='offline',
@@ -265,7 +287,7 @@ function top(){
  (state.locked?'':cmd('models','<span>Models</span>','models','soft nav-models'+(connected?' selected-model':''),connected?'Models · '+writer.label:'Models · Choose your AI'))+
  href('/make',icon('plus')+'Create','blue')+(me?cmd('account',esc(me.handle.slice(0,1).toUpperCase()),'','account','Account settings'):cmd('auth','Sign in','','soft'))+
  cmd('account','','menu','round nav-more','Open navigation')+'</div>','mast-in')
- $('foot').innerHTML=wrapper('<a href="#/" class="small-brand">Othernet</a>'+windowsDownload()+href('/rules','Community rules')+'<a href="/port.html">Port Echo simulator</a>'+cmd('models','Models','models','text-link')+(isStaff()?href('/admin','Admin'):state.setup?cmd('operator','Admin setup','','text-link'):'')+cmd('help','Help','help','text-link'),'footer-row')
+ $('foot').innerHTML=wrapper('<a href="#/" class="small-brand">Othernet</a>'+downloadButton()+href('/rules','Community rules')+'<a href="/port.html">Port Echo simulator</a>'+cmd('models','Models','models','text-link')+(isStaff()?href('/admin','Admin'):state.setup?cmd('operator','Admin setup','','text-link'):'')+cmd('help','Help','help','text-link'),'footer-row')
 }
 async function manageDevices(){
  const expectedUserId=state.me?.id
@@ -548,7 +570,8 @@ async function render(snapshot){
  }
  ;[route,...parts]=hash.slice(1).split('/').map(x=>{try{return decodeURIComponent(x)}catch{return ''}})
  const openModels=route==='models'
- if(openModels)route=''
+ const openDownloads=route==='download'
+ if(openModels||openDownloads)route=''
  try{
   const snap=snapshot??stateFor(await api('state'))
   if(run!==cycle)return
@@ -600,7 +623,10 @@ async function render(snapshot){
   if(run!==cycle)return
   sourceProject=''
   cleanup=typeof teardown==='function'?teardown:()=>teardown?.destroy?.()
-  if(openModels&&!state.locked){
+  if(openDownloads){
+    history.replaceState(null,'','#/')
+    downloads()
+  }else if(openModels&&!state.locked){
     history.replaceState(null,'','#/')
     showModels()
   }
@@ -628,6 +654,7 @@ async function dispatch(b){
  const ctx=makeContext(main)
  closeMenu()
  switch(command){
+ case 'downloads':return downloads()
  case 'actions':return actions(b,p)
  case 'account':return account(b)
  case 'devices':return manageDevices()
@@ -662,7 +689,7 @@ async function dispatch(b){
  case 'stop':
   if(await sheet('Stop Othernet?','<p>This closes the server for all local users and clears session keys. Drafts and the shared catalog stay on disk.</p>','Stop server')){
    await request('/api/stop',{confirm:true});cleanup?.()
-   document.body.innerHTML=empty('Othernet is stopped','Use Start Othernet.cmd to return.')
+   document.body.innerHTML=empty('Othernet is stopped','Run the Othernet launcher again to return.')
   }
   return
  case 'help':return sheet('Explore Othernet','<p>Type a topic and press Enter to search with AI. Your model writes a list of links. Click a result to build its site, then follow links to create more pages. Each search and each new page uses your model connection. An invented address opens directly. Imagine creates one fictional site.</p><p>Choose Ask for a short answer or Change to edit the current page. Right-click a passage to ask about it or change it. Choose a saved connection for this tab or open Models to update your defaults.</p><p>Use the menu to reach recent pages, the community directory, the layout editor or your private library. Share online sends only your chosen copy. Public releases need staff review.</p>','Got it')
@@ -723,10 +750,6 @@ document.addEventListener('click',e=>{
  if(b){e.preventDefault();dispatch(b).catch(e=>toast(e.message))}
  if(e.target.closest('.jump')){e.preventDefault();main.focus()}
  if(e.target.closest('a[href^="#/"]'))closeMenu()
- if(e.target.closest('a.win-download')){
-  closeMenu()
-  toast('Extract the ZIP, then open Install Othernet.cmd. To play without installing, open Start Othernet.cmd.')
- }
 })
 document.addEventListener('contextmenu',e=>{
  const card=e.target.closest('[data-project]')

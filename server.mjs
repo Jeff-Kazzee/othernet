@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
 import { createNetwork, initialSessionSeconds } from './network.mjs'
 import { canRenew, cookieValue } from './key-store.mjs'
 import { seeds } from './places.mjs'
@@ -86,7 +87,8 @@ export function makeServer(adapter={complete,models},options={}){
   const registrations=[]
   function context(actor){
     const enabled=actor?actor.status==='active':!remote||publicWeb
-    return {personal,publicWeb,shared:!!remote,localAI:!!profiles?.available&&enabled,locked:!enabled,deviceKeys:true}
+    return {personal,publicWeb,shared:!!remote,localAI:!!profiles?.available&&enabled,locked:!enabled,deviceKeys:true,
+      desktop:personal&&options.desktop?process.platform:undefined}
   }
   const handoffs=createHandoffs()
   let active=0
@@ -224,7 +226,10 @@ export function makeServer(adapter={complete,models},options={}){
           if(action!=='status'||!paired)throw error
           result={connected:false,pending:false,message:error.message}
         }
-        if(paired&&action==='status'&&!result.connected&&!result.pending)result.browserId=paired.identify(visitor)
+        if(paired&&action==='status'&&!result.connected&&!result.pending){
+          result.browserId=paired.identify(visitor)
+          result.desktop=context(actor).desktop
+        }
         if(action==='logout')profiles.release(actor,owner)
         return json(200,result)
       }
@@ -285,27 +290,38 @@ export function makeServer(adapter={complete,models},options={}){
   return server
 }
 
+export function desktopDirectory(platform,home,xdg){
+  if(platform==='darwin')return join(home,'Library','Application Support','Othernet')
+  if(platform==='linux')return join(xdg&&isAbsolute(xdg)?xdg:join(home,'.local','share'),'othernet')
+  return fileURLToPath(new URL('./.othernet/',import.meta.url))
+}
+
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   const port=Number(process.env.OTHERNET_PORT||4397)
   const {OTHERNET_ORIGIN:appOrigin,OTHERNET_PLAYER_ORIGIN:playerOrigin}=process.env
   const origin=appOrigin||'http://127.0.0.1:'+port
   const launch=()=>{
     console.log('Othernet  '+origin+'   |   Ctrl+C to stop')
-    if(process.argv.includes('--open')&&process.platform==='win32'){
-      const child=spawn('rundll32.exe',['url.dll,FileProtocolHandler',origin],{detached:true,windowsHide:true,stdio:'ignore'})
-      child.on('error',()=>console.log('Open '+origin+' in a browser.'))
+    if(process.argv.includes('--open')&&!appOrigin){
+      const [exe,...args]=process.platform==='win32'?['rundll32.exe','url.dll,FileProtocolHandler',origin]:
+        [process.platform==='darwin'?'/usr/bin/open':'xdg-open',origin]
+      const child=spawn(exe,args,{detached:true,windowsHide:true,stdio:'ignore'})
+      const manual=()=>console.log('Open '+origin+' in a browser.')
+      child.once('error',manual)
+      child.once('exit',code=>{if(code)manual()})
       child.unref()
     }
   }
-  const dir=fileURLToPath(new URL('./.othernet/',import.meta.url))
-  mkdirSync(dir,{recursive:true})
+  const desktop=process.argv.includes('--desktop')&&!appOrigin&&!playerOrigin
+  const dir=desktopDirectory(desktop?process.platform:'source',homedir(),process.env.XDG_DATA_HOME)
+  mkdirSync(dir,{recursive:true,mode:0o700})
   if(process.argv[2]==='--pair-codex'){
     if(appOrigin||playerOrigin)throw Error('Pairing is only available in the personal edition.')
     pairBrowser(join(dir,'world.sqlite'),process.argv[3]||'')
     console.log('Paired one local browser. Choose Check pairing in Models. This expires within seven days.')
     process.exit(0)
   }
-  const server=makeServer(undefined,{path:join(dir,'world.sqlite'),appOrigin,playerOrigin,publicWeb:process.env.OTHERNET_PUBLIC==='1',playerPort:appOrigin?Number(process.env.OTHERNET_PLAYER_PORT||4398):0})
+  const server=makeServer(undefined,{path:join(dir,'world.sqlite'),desktop,appOrigin,playerOrigin,publicWeb:process.env.OTHERNET_PUBLIC==='1',playerPort:appOrigin?Number(process.env.OTHERNET_PLAYER_PORT||4398):0})
   server.on('error',async err=>{
     if(err.code==='EADDRINUSE'&&!appOrigin){
       try{

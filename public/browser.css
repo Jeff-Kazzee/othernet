@@ -22,10 +22,10 @@ body.net-hidden{--bar:0px}
 #netbar .net-send:hover{background:#22389e;color:white}
 #netbar #net-ai{color:#304ac1;font-weight:650;padding-inline:10px}
 #netbar .net-save{border:1px solid #d9dde8;margin:0 3px}
-.win-download{display:inline-flex;align-items:center;gap:7px}
-#netbar .win-download{background:#eaf0ff;color:#243fa8;font-weight:600;padding-inline:11px}
-#netbar .win-download:hover{background:#dce6ff}
-@media(max-width:1130px){#netbar .win-download span{display:none}}
+.desktop-download{display:inline-flex;align-items:center;gap:7px}
+#netbar .desktop-download{background:#eaf0ff;color:#243fa8;font-weight:600;padding-inline:11px}
+#netbar .desktop-download:hover{background:#dce6ff}
+@media(max-width:1130px){#netbar .desktop-download span{display:none}}
 #net-options,.net-status{position:absolute;padding:9px;border-radius:16px;box-shadow:0 18px 50px #10153238;border:1px solid #e1e4ef;background:white;max-height:calc(100dvh - 74px);overflow:auto}
 #net-options{left:0;top:calc(100% + 6px);width:100%;min-width:min(450px,80vw);max-width:930px}
 #netbar #net-options :is(a,button):not(.net-modes button){width:100%;white-space:normal;justify-content:flex-start;gap:13px;padding:9px 12px;text-align:left;overflow-wrap:anywhere}
@@ -58,7 +58,7 @@ body.net-hidden{--bar:0px}
 }
 @media(max-width:740px){
  body.net-open:not(.net-hidden){--bar:48px}
- #netbar :is(.net-forward,.net-back,.net-undo,.net-next,.net-save,.win-download){display:none}
+ #netbar :is(.net-forward,.net-back,.net-undo,.net-next,.net-save,.desktop-download){display:none}
  #netbar .net-home{margin:0;padding:0}
  .net-home img{width:24px;height:24px}
  #netbar .net-controls{gap:0}

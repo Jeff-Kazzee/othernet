@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
+import {targets} from '../pack.mjs'
 
 const {chromium}=createRequire(import.meta.url)('playwright')
 const cfg=JSON.parse(readFileSync('./wrangler.jsonc','utf8'))
@@ -57,7 +58,19 @@ try{
   const find=page.locator('.ew-form input'),bar=page.locator('#address')
   const next=page.getByRole('button',{name:'Continue',exact:true})
   try{
+    await page.goto(app+'/#/download')
+    const downloads=page.locator('dialog.downloads')
+    await downloads.waitFor()
+    const urls=await downloads.locator('section a').evaluateAll(links=>links.map(a=>a.href))
+    assert.deepEqual(urls.sort(),Object.keys(targets).map(key=>'https://github.com/Jeff-Kazzee/othernet/releases/latest/download/Othernet-'+key+'.zip').sort())
+    assert(await downloads.evaluate(el=>el.scrollWidth<=el.clientWidth))
+    await downloads.getByRole('button',{name:'Close'}).click()
     await page.goto(app+'/#/find')
+    await find.waitFor()
+    await page.locator('.net-menu').click()
+    await page.locator('#surface .desktop-download').click()
+    await downloads.waitFor()
+    await page.keyboard.press('Escape')
     await find.fill(query)
     await find.press('Enter')
     await page.locator('.net-status [data-live=connect]').click()

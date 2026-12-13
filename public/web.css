@@ -168,6 +168,18 @@ body.theater{overflow:hidden}
 .web-form pre{white-space:pre-wrap;max-height:230px;overflow:auto;background:var(--paper);font-family:inherit}
 .issue{color:#ad2b35}
 .web-dialog .web-act{justify-content:flex-end}
+.downloads{width:min(450px,calc(100vw - 24px));font-size:14px}
+.downloads p{color:var(--muted);line-height:1.5;margin:6px 0}
+.downloads section{padding:14px 0;border-top:1px solid var(--edge)}
+.downloads p+section{margin-top:16px}
+.downloads h3{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;font-size:17px;margin:0 0 9px}
+.downloads small,.downloads section p{font-size:13px;font-weight:400;color:#525c73}
+.downloads section div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.downloads section a{display:flex;align-items:center;justify-content:center;gap:6px;min-height:42px;font-weight:600;color:#243fa8;background:#eaf0ff;border-radius:10px}
+.downloads section a:hover,.downloads section a:focus-visible{background:#dce6ff}
+.downloads section .ic{width:16px;height:16px}
+.downloads code{overflow-wrap:anywhere;font-size:12px;color:var(--ink)}
+@media(max-width:360px){.downloads section a{font-size:13px;gap:4px}}
 #notice{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);color:white;background:#202748;padding:13px 19px;border-radius:12px;visibility:hidden;z-index:100;max-width:min(550px,92vw);width:max-content;pointer-events:none}
 #notice.visible{visibility:visible}
 @media(min-width:901px){.nav-more{display:none}}

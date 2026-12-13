@@ -4,8 +4,11 @@ OTHERNET   /   A little internet of your own
 Welcome! Open the sequencer, follow a link or make a game of your own.
 Everything starts on this computer. You decide what to share.
 
-Get started on Windows x64
---------------------------
+Keep the extracted folder together. Node.js v26.14.0 is included.
+The runtime license and notices are in the runtime folder.
+
+Windows (Intel/AMD x64 or ARM64)
+--------------------------------
 
 1. Right-click the ZIP, choose Extract All and open the extracted folder.
 2. Double-click Install Othernet.cmd to install for your Windows account.
@@ -15,6 +18,22 @@ Get started on Windows x64
 3. Keep the window open while you play. If the browser stays closed, visit
    http://127.0.0.1:4497/ in a recent browser. Press Ctrl+C in the server
    window when you're done. Closing just the tab leaves the server running.
+
+macOS (Apple silicon or Intel) and Linux (x64 or ARM64)
+------------------------------------------------------
+
+1. Extract the full ZIP. Keep the Othernet folder in your home directory.
+   For macOS, check About This Mac for Apple silicon or Intel.
+   On Linux, use uname -m to identify x86_64 (x64) or aarch64 (ARM64).
+2. In Terminal, open the extracted Othernet folder and run
+   macOS    sh "./Start Othernet.command"
+   Linux    sh ./start-othernet.sh
+   On macOS you can also open Start Othernet.command in Finder.
+   If an extractor removes executable permissions, extract again with
+   Archive Utility on macOS or unzip on Linux.
+3. Keep Terminal open. If your browser stays closed, visit
+   http://127.0.0.1:4497/ and press Ctrl+C in Terminal to stop the server.
+   No administrator access or system Node.js installation is needed.
 
 Make something
 --------------
@@ -81,18 +100,20 @@ file to bring to another copy. Private projects stay on this computer.
 Keep your work
 --------------
 
-The installed copy lives in %LOCALAPPDATA%\Othernet. The portable copy
+On macOS, your private data lives in ~/Library/Application Support/Othernet.
+Linux uses ~/.local/share/othernet or $XDG_DATA_HOME/othernet if configured.
+To update either one, stop Othernet and replace only the extracted app.
+Never share your private data folder. Back it up before updating.
+
+On Windows, the installed copy lives in %LOCALAPPDATA%\Othernet. The portable copy
 lives in its extracted folder. Pick one and keep using it. They have
 separate databases, but share the same browser address. Stop one before
 starting another and use a separate browser profile for a separate world.
 Installing does not migrate portable saves. Export projects individually
 if you want to move them.
 
-For an installed update, close Othernet, extract the new ZIP and run its
+For a Windows installed update, close Othernet, extract the new ZIP and run its
 installer. Setup only replaces application files. Before updating, protect
 your private database in app\.othernet. Never share this directory, your
 browser profile, or a used installation. Use a fresh ZIP for another person.
 Use Models to disconnect signed-in clients before handing over a computer.
-
-This package includes Node.js v26.14.0 for Windows x64. The runtime license
-and third-party notices are in runtime\LICENSE.txt.
