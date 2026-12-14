@@ -34,6 +34,28 @@ async function setup(t){
   return {db,network,keys,token,me,save,stage,open,count,advance:ms=>{clock+=ms}}
 }
 const status=(keys,token,device,config)=>keys.handle('/api/key/status',token,device,{},config)
+test('recognizable Claude sign-in tokens cannot be staged, remembered or restored',async t=>{
+  const {keys,token,me,count,network,db}=await setup(t)
+  const key='sk-ant-oat01-fixture'
+  for(const remember of [false,true]){
+    for(const config of [api,{provider:'an',access:'api'},{provider:'cc',access:'api'}]){
+      assert.throws(()=>keys.handle('/api/key',token,'',{key:' '+key+' ',remember},config,assert.fail),/Claude sign-in/)
+    }
+  }
+  assert.equal(count(),0)
+  // Simulate a pending encrypted record from before the input guard existed.
+  const destination=JSON.stringify([api.provider,api.baseUrl,api.access])
+  const {device,keyId}=network.keyVault.save(me.id,'',destination,key,token)
+  const config={...api,keyId}
+  assert.throws(()=>status(keys,token,device,config),{code:'credential',message:/Claude sign-in/})
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM saved_keys').get().n,0)
+  // Reproduce a legacy confirmed record in the same in-memory fixture.
+  db.exec('INSERT INTO saved_keys SELECT id,owner,device,expires,iv,box,tag FROM pending_keys; DELETE FROM pending_keys;')
+  assert.throws(()=>keys.authorize(token,config,false,device),/Claude sign-in/)
+  assert.equal(config.key,undefined)
+  assert(keys.handle('/api/key/forget',token,device,{},config).ok)
+  assert.equal(count(),0)
+})
 test('a copied database and model preferences do not contain a usable device secret or key',async t=>{
   const {db,open,save,token,network,keys,me}=await setup(t)
   const {device,config,result}=save()

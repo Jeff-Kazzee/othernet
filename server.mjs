@@ -208,23 +208,41 @@ export function makeServer(adapter={complete,models},options={}){
       if(req.url==='/api/handoff/start')return json(200,handoffs.start(data.task))
       if(req.url==='/api/handoff/status')return json(200,handoffs.status(data.ticket))
       if(req.url==='/api/handoff/stop'){handoffs.stop(data.ticket);return json(200,{ok:true})}
-      if(req.url.startsWith('/api/codex/')){
+      const codexRoute=req.url.startsWith('/api/codex/')
+      if(!codexRoute&&!providerRoutes.has(req.url))return json(404,{error:'Unknown request.'})
+      // The browser cookie can change between opening Models and clicking an
+      // account control in another tab. Check before touching either profile.
+      if((remote&&!actor)||(data.expectedUserId&&!actor))
+        return json(403,{code:'session',error:'Your session ended. Sign in again to continue.'})
+      if(data.expectedUserId!==undefined&&data.expectedUserId!==(actor?.id||''))
+        return json(403,{code:'account',error:'Account changed. Reload before using a connection.'})
+      if(codexRoute){
         if(!context(actor).localAI)return json(403,{error:'Connect ChatGPT on an active personal installation.'})
         const action=req.url.slice('/api/codex/'.length)
-        if(!['login','status','logout'].includes(action))return json(404,{error:'Unknown account operation.'})
+        if(!['login','status','cancel','logout'].includes(action))return json(404,{error:'Unknown account operation.'})
         const visitor=ensureVisitor()
-        if(paired?.approved(visitor)){
+        const installed=!!paired?.approved(visitor)
+        if(action==='logout'&&data.installed!==undefined&&data.installed!==installed)
+          return json(409,{error:'The Codex connection changed. Reopen Models to check which account is connected.'})
+        if(installed){
+          if(action==='cancel')return json(200,{ok:true})
           if(action==='logout'){paired.disconnect(visitor);return json(200,{ok:true})}
           if(action==='login')fail('Disconnect the paired Codex session first.')
-          const result=await paired.get(visitor).status()
-          return json(200,{...result,installed:true})
+          // An unavailable CLI must not strand a pairing without a disconnect button.
+          try{
+            const result=await paired.get(visitor).status()
+            return json(200,{...result,installed:true})
+          }catch{
+            return json(200,{installed:true,connected:false,pending:false,
+              message:'Could not reach the installed Codex CLI. Restart Othernet after updating Codex or disconnect this browser.'})
+          }
         }
-        const codex=profiles.get(actor,ensureVisitor())
+        const codex=profiles.get(actor,visitor)
         let result
         try{result=await codex[action]()}
         catch(error){
           if(action!=='status'||!paired)throw error
-          result={connected:false,pending:false,message:error.message}
+          result={connected:false,pending:false,message:'Could not reach Codex. Install or update the Codex CLI and restart Othernet.'}
         }
         if(paired&&action==='status'&&!result.connected&&!result.pending){
           result.browserId=paired.identify(visitor)
@@ -233,12 +251,7 @@ export function makeServer(adapter={complete,models},options={}){
         if(action==='logout')profiles.release(actor,owner)
         return json(200,result)
       }
-      if(!providerRoutes.has(req.url))return json(404,{error:'Unknown request.'})
       const config={...data?.config}
-      if((remote&&!actor)||(data.expectedUserId&&!actor))
-        return json(403,{code:'session',error:'Your session ended. Sign in again to continue.'})
-      if(data.expectedUserId!==undefined&&data.expectedUserId!==(actor?.id||''))
-        return json(403,{code:'account',error:'Account changed. Reload before using a connection.'})
       if(!allowedConnection(config,{remote,actor}))return json(403,{error:'Use an active account and an available provider for this installation.'})
       if(req.url.startsWith('/api/key')){
         if(req.url==='/api/key')ensureVisitor()

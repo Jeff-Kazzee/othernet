@@ -8,7 +8,8 @@ import { createCodexBridge } from '../codex-bridge.mjs';
 const config = { provider: 'codex', access: 'oauth', model: 'gpt-fixture' };
 const task = { prompt: 'A seaside town', system: 'Describe a world', maxTokens: 1400 };
 const home = resolve('fake-profile');
-const authUrl = 'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback';
+const authUrl = 'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback' +
+  '&state=sample-state&code_challenge=sample-challenge&code_challenge_method=S256';
 
 // Exercise the actual JSON-lines client without launching a CLI, writing
 // credentials or initiating an external sign-in or generation.
@@ -91,16 +92,84 @@ test('Codex cancels pending login and rejects unsupported account types or callb
   const { bridge, calls } = fixture(t, signedOut);
   await assert.rejects(bridge.complete(config, task), /Connect/);
   await bridge.login();
-  await bridge.logout();
-  assert.equal(calls.at(-2).method, 'account/login/cancel');
-  assert.deepEqual(calls.at(-2).params, { loginId: 'local' });
-  assert.equal(calls.at(-1).method, 'account/logout');
+  await bridge.cancel();
+  assert.equal(calls.at(-1).method, 'account/login/cancel');
+  assert.deepEqual(calls.at(-1).params, { loginId: 'local' });
+  assert.deepEqual(await bridge.status(), { connected: false, pending: false });
+  await bridge.login();
+  await bridge.logout(); // Older client cancelling a pending login.
+  assert.equal(calls.at(-1).method, 'account/login/cancel');
+  assert.ok(!calls.some(call => call.method === 'account/logout'));
+  const alternate = authUrl.replace('auth.openai.com','chatgpt.com').replace('localhost','127.0.0.1');
+  const hosted = fixture(t, { ...signedOut, 'account/login/start': { type: 'chatgpt', loginId: 'id', authUrl: alternate } });
+  assert.deepEqual(await hosted.bridge.login(), { authUrl: alternate });
   for (const bad of [authUrl.replace('localhost','remote.invalid'), authUrl.replace('.com/', '.com.invalid/'),
-    authUrl + '&access_token=bogus', 'javascript:void(0)']) {
+    authUrl + '&access_token=bogus', authUrl + '&code=bogus', authUrl + '&code_verifier=bogus',
+    authUrl.replace('&state=sample-state',''), authUrl.replace('sample-challenge','%20'),
+    authUrl.replace('S256','plain'), authUrl.replace('&code_challenge_method=S256',''),
+    authUrl + '&state=second', authUrl + '&code_challenge=second', authUrl + '&code_challenge_method=S256',
+    authUrl + '&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback', 'javascript:void(0)']) {
     const badLogin = fixture(t, { ...signedOut, 'account/login/start': { type: 'chatgpt', loginId: 'id', authUrl: bad } });
     await assert.rejects(badLogin.bridge.login(), /official sign-in/);
     assert.ok(badLogin.child.stopped);
   }
+});
+
+test('Codex reports only matching login failures, clears them on retry and trusts the current account', async t => {
+  const overrides = { 'account/read': { account: null } };
+  const { bridge, notify } = fixture(t, overrides);
+  const fail = loginId => notify('account/login/completed', { loginId, success: false, error: 'private diagnostic' });
+  await bridge.login();
+  fail('some-other-attempt');
+  assert.deepEqual(await bridge.status(), { connected: false, pending: true });
+  fail('local');
+  const failed = await bridge.status();
+  assert.equal(failed.pending, false);
+  assert.equal(failed.connected, false);
+  assert.match(failed.message, /sign-in did not finish/i);
+  assert.doesNotMatch(JSON.stringify(failed), /private diagnostic/);
+  overrides['account/login/start'] = { type: 'chatgpt', loginId: 'retry', authUrl };
+  await bridge.login();
+  fail('local');
+  assert.deepEqual(await bridge.status(), { connected: false, pending: true });
+  fail('retry');
+  delete overrides['account/read'];
+  assert.deepEqual(await bridge.status(), { connected: true, pending: false });
+  overrides['account/read'] = { account: null };
+  assert.deepEqual(await bridge.status(), { connected: false, pending: false });
+});
+
+test('a login completion arriving with the start reply never strands the browser in pending', async t => {
+  const { bridge } = fixture(t, {
+    'account/read': { account: null },
+    'account/login/start': (id, _, { respond, notify }) => {
+      respond(id, { type: 'chatgpt', loginId: 'local', authUrl });
+      notify('account/login/completed', { loginId: 'local', success: false, error: 'secret details' });
+    },
+  });
+  await assert.rejects(bridge.login(), e => /did not finish/.test(e.message) && !e.message.includes('secret'));
+  assert.equal((await bridge.status()).pending, false);
+});
+
+test('late cancellations leave a completed ChatGPT login connected and deliberate cancellations stay quiet', async t => {
+  const overrides = {
+    'account/read': { account: null },
+    'account/login/cancel': (id, { loginId }, { respond, notify }) => {
+      notify('account/login/completed', { loginId, success: false, error: 'private' });
+      respond(id, { status: 'canceled' });
+    },
+  };
+  const { bridge, calls, notify } = fixture(t, overrides);
+  await bridge.login();
+  await bridge.cancel();
+  assert.deepEqual(await bridge.status(), { connected: false, pending: false });
+  await bridge.login();
+  notify('account/login/completed', { loginId: 'local', success: true });
+  delete overrides['account/read'];
+  await bridge.cancel();
+  assert.deepEqual(await bridge.status(), { connected: true, pending: false });
+  assert.equal(calls.filter(call => call.method === 'account/login/cancel').length, 1);
+  assert.ok(!calls.some(call => call.method === 'account/logout'));
 });
 
 test('Codex refreshes paged model IDs and validates the chosen model before generating', async t => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { complete, models, endpoint } from '../connections.mjs';
+import { assertApiKey } from '../public/api-key.mjs';
 import { goModels, goEndpoint } from '../public/go-catalog.mjs';
 
 const config = { access: 'api', key: 'fixture-only', model: 'fake-model' };
@@ -13,6 +14,26 @@ const responses = { output: [
   { type: 'message', content: [{ type: 'output_text', text: 'hello' }] },
 ] };
 const messages = { content: [{ type: 'thinking', thinking: 'private' }, { type: 'text', text: 'hello' }] };
+
+test('the shared key check and provider transport reject recognizable Claude sign-in tokens', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(messages));
+  const rejected = error => /Claude sign-in/.test(error.message) && !error.message.includes('fixture');
+  for (const key of ['sk-ant-oat01-fixture', 'sk-ant-ort01-fixture', 'sk-ant-sid01-fixture',
+    'sessionKey=sk-ant-sid01-fixture', 'CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-fixture"', 'Bearer sk-ant-oat01-fixture']) {
+    assert.throws(() => assertApiKey(key), rejected);
+    for (const provider of ['an', 'cc', 'oa', 'customan', 'customoa']) {
+      const route = { ...config, key, provider, baseUrl: 'https://example.org' };
+      await assert.rejects(models(route), rejected);
+      await assert.rejects(complete(route, task), rejected);
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  for (const key of ['sk-ant-api03-fixture', 'sk-ant-api04-fixture', 'opaque-custom-key']) {
+    assert.doesNotThrow(() => assertApiKey(key));
+    await complete({ ...config, key, provider: 'an' }, task);
+    assert.equal(fetch.mock.calls.at(-1).arguments[1].headers['x-api-key'], key);
+  }
+});
 
 test('provider presets select the correct host, protocol, output limit and key header', async t => {
   const all = [

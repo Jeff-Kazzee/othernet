@@ -9,7 +9,7 @@ export const appFiles = [
   'server.mjs', 'connections.mjs', 'codex-bridge.mjs', 'model-sessions.mjs', 'key-store.mjs', 'key-vault.mjs',
   'network.mjs', 'places.mjs', 'handoff.mjs', 'install.mjs', 'codex-pairing.mjs',
   ...[
-    'admin.mjs', 'app.css', 'app.mjs', 'art.mjs', 'discovery.mjs', 'globe.svg',
+    'admin.mjs', 'api-key.mjs', 'app.css', 'app.mjs', 'art.mjs', 'discovery.mjs', 'globe.svg',
     'go-catalog.mjs', 'index.html', 'inference.mjs', 'journal.mjs',
     'library.css', 'library.mjs', 'models.css', 'models.mjs', 'people-ui.mjs',
     'people.css', 'people.mjs', 'player.css', 'player.html', 'player.mjs',

@@ -80,6 +80,7 @@
 #oe-models .om-key {display:grid;gap:5px}
 #oe-models .om-key>div,#oe-models .om-list {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--om-muted)}
 #oe-models .om-key a,#oe-models .om-login a {font-weight:600;color:var(--om-blue);text-decoration:none}
+#oe-models #om-intro a,#oe-models .om-note a {font-weight:600;color:var(--om-blue);text-decoration:underline}
 #oe-models .om-key a:hover,#oe-models .om-login a:hover {text-decoration:underline}
 #oe-models .om-key .om-filter {margin-left:auto;flex-shrink:0}
 #oe-models .om-key .om-host {font-size:12px;overflow-wrap:anywhere}

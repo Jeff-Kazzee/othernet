@@ -3,6 +3,7 @@
 // that cookie and the exact destination are all needed to unwrap a key.
 import {createCipheriv,createDecipheriv,createHash,hkdfSync,randomBytes,randomUUID} from 'node:crypto'
 import {Buffer} from 'node:buffer'
+import {assertApiKey} from './public/api-key.mjs'
 
 export const deviceSeconds=365*86400
 const confirmationWindow=120000
@@ -55,11 +56,18 @@ export function createDeviceVault(db,transaction,now){
     }catch{return undefined} // A wrong destination and a corrupted row both fail closed.
     finally{key.fill(0)}
   }
+  // Older installations may have accepted a sign-in token. Never activate
+  // or use it, but leave forget() able to verify ownership and remove it.
+  function readKey(row,device,destination){
+    const entry=decrypt(row,device,destination)
+    if(entry)assertApiKey(entry.key)
+    return entry
+  }
   function read(owner,device,id,destination,confirm=false){
     if(!owner||!deviceOK(device)||typeof id!=='string'||id.length!==36)return
     const row=saved.get(id,owner)
     if(row){
-      if(row.expires>now())return decrypt(row,device,destination)
+      if(row.expires>now())return readKey(row,device,destination)
       // An observed expiration must survive a later clock correction.
       transaction(()=>remove.run(id,owner))
       return
@@ -71,7 +79,7 @@ export function createDeviceVault(db,transaction,now){
       const candidate=pending.get(id,owner)
       if(!candidate)return
       if(candidate.deadline<=now()||candidate.expires<=now()){cancel.run(id,owner);return}
-      const entry=decrypt(candidate,device,destination)
+      const entry=readKey(candidate,device,destination)
       if(!entry)return
       insert.run(id,owner,candidate.device,candidate.expires,candidate.iv,candidate.box,candidate.tag)
       cancel.run(id,owner)

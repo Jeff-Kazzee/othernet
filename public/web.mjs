@@ -192,7 +192,8 @@ async function signInSheet(type,connecting){
     personal?'<p>Open your private library on this computer.</p>':''
  const swap=(id,label)=>'<button class="text-link" type="button" data-switch="'+id+'">'+label+'</button>'
  const title=op?'Set up the administrator':self&&personal?'Create a local profile':register?'Join Othernet':'Welcome back'
- const intro=connecting&&state.shared?'<p>Browse for free. To generate pages, sign in and connect your own API key. Your provider may charge for each search and new page.</p>':notice
+ const intro=connecting&&state.shared?'<p>Browse for free. Sign in to Othernet to connect your own API key. Your provider may charge for each search and new page.</p>'+
+   (state.publicWeb?'<p>Using a subscription? <a href="#/download" target="_blank" rel="noopener noreferrer" class="text-link">Download Othernet</a> for ChatGPT through Codex or a manual handoff to Claude Code.</p>':''):notice
  const join=open?swap('join',personal?'Create a local profile':'Create an account'):''
  const start=sheet(title,intro+(!register?join:'')+
   '<label>Handle<input required autofocus name="handle" maxlength="24" minlength="3" pattern="[A-Za-z0-9_]{3,24}" placeholder="3 to 24 letters, numbers or underscores" autocomplete="username"></label>'+

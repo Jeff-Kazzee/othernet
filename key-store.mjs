@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {deviceSeconds} from './key-vault.mjs'
+import {assertApiKey} from './public/api-key.mjs'
 
 const publicCatalog = new Set(['or','go'])
 const week = 7*24*60*60*1000
@@ -68,8 +69,9 @@ export function createKeyStore(network,{timer=true}={}){
       const remember=data.remember===true
       if(remember&&!account)throw Error('Sign in before remembering a key.')
       const key=remember&&data.key===undefined?temporary(owner,config)?.key:data.key
-      if(!owner||config.access!=='api'||typeof key!=='string'||!/^[!-~]{1,4096}$/.test(key.trim()))
+      if(!owner||config.access!=='api'||typeof key!=='string')
         throw Error('Check the access method and key.')
+      assertApiKey(key.trim())
       if(remember){
         const {device:secret,...info}=vault.save(account,device,destination(config),key.trim(),owner)
         setDevice(secret,deviceSeconds)

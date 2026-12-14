@@ -21,6 +21,7 @@ async function pilot(t,hosted=false){
     return {
       async status(){return {connected:profiles.has(home),pending:false}},
       async login(){profiles.set(home,'connection-'+profiles.size);return {authUrl:'https://chatgpt.com/test'}},
+      async cancel(){return {ok:true}},
       async logout(){profiles.delete(home);return {ok:true}},
       async models(){signedIn();return ['plan-model']},
       async complete(){signedIn();return {text:profiles.get(home)}},
@@ -88,7 +89,7 @@ test('the hosted API refuses local destinations and disables access for suspende
   ]){
     for(const path of ['key','models','complete'])await send(admin,path,{...task,config:bad,key:'secret-fixture'},403)
   }
-  for(const path of ['codex/login','codex/logout','codex/status','handoff/start','stop'])await send(admin,path,{},403)
+  for(const path of ['codex/login','codex/logout','codex/status','codex/cancel','handoff/start','stop'])await send(admin,path,{},403)
   const config={provider:'go',access:'api',format:'auto',model:'example'}
   await send(member,'models',{config})
   assert.equal(calls[0].key,undefined)
@@ -136,6 +137,27 @@ test('local ChatGPT sign-in, models and generation are private to each member an
   assert.equal(calls.length,0)
 })
 
+test('stale Codex actions cannot open, inspect or disconnect another member or guest profile',async t=>{
+  const {member,admin,send,profiles,open}=await pilot(t)
+  const expectedUserId=(await send(member,'network/context')).userId
+  const other=(await send(admin,'network/context')).userId
+  const guest=(await send('','network/context')).cookie
+  for(const action of ['status','login','cancel','logout']){
+    const path='codex/'+action
+    assert.equal((await send(member,path,{expectedUserId:other},403)).code,'account')
+    assert.equal((await send(member,path,{expectedUserId:''},403)).code,'account')
+    assert.equal((await send(guest,path,{expectedUserId},403)).code,'session')
+  }
+  assert.equal(open.size,0)
+  await send(member,'codex/login',{expectedUserId})
+  await send(member,'codex/logout',{expectedUserId:other},403)
+  await send(member,'codex/logout',{expectedUserId,installed:true},409)
+  assert.ok((await send(member,'codex/cancel',{expectedUserId})).ok)
+  assert.ok((await send(member,'codex/status',{expectedUserId})).connected)
+  await send(member,'codex/logout',{expectedUserId,installed:false})
+  assert.equal(profiles.size,0)
+})
+
 test('changing local account releases the previous client and suspended members cannot use it',async t=>{
   const {member,admin,send,open}=await pilot(t)
   const config={provider:'codex',access:'oauth',model:'plan-model'}
@@ -149,7 +171,7 @@ test('changing local account releases the previous client and suspended members 
   const {userId}=await send(login.cookie,'network/context')
   await send(admin,'network/account',{id:userId,status:'suspended',reason:'test restriction'})
   assert.equal((await send(login.cookie,'network/context')).localAI,false)
-  for(const path of ['codex/login','codex/logout','codex/status','models','complete']){
+  for(const path of ['codex/login','codex/logout','codex/status','codex/cancel','models','complete']){
     await send(login.cookie,path,{...task,config},403)
   }
 })

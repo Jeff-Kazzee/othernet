@@ -76,16 +76,25 @@ Account & settings → Devices & keys to remove keys on other computers.
 
 To use a ChatGPT subscription, install the official Codex CLI and restart
 Othernet. In Models choose Codex and ChatGPT under Your prompts.
-Sign in there or expand Use Codex already signed in on this computer.
-Run the command shown in your own browser from the Othernet folder.
-Choose Check pairing and a model. Pairing lasts up to seven days.
+Select Sign in with ChatGPT. Finish the OpenAI sign-in on this computer.
+If the tab was blocked, choose Continue to ChatGPT. Return to Othernet
+and choose a model when you see Available through Codex.
+If you prefer using a CLI that's already signed in, expand Use Codex
+already signed in on this computer instead. Run the command shown in
+your own browser from the Othernet folder. Choose Check pairing and
+a model. Pairing lasts up to seven days.
 You can allow automatic generation for typed URLs and clicked links.
 Save settings and enter moonlit-arcade.dream in the Othernet bar.
 Each new destination uses plan limits. Pages can take a few minutes.
 Revisiting a page reopens the copy in this tab or your private library.
 The bar simulates invented addresses and does not visit real websites.
-For a Claude Code subscription, use the official client and return your
-draft. These optional tools and paid accounts are not bundled.
+For Claude Code, choose Manual handoff. Open the official Claude Code
+client and use /login there if needed. Select a model with /model, copy
+the task there, then paste the result back into Othernet. For automated
+Claude generation use Anthropic with a separately billed API key.
+Never paste a subscription token into a key field. Online generation on
+the community site uses API keys. These optional tools and accounts
+are separate from Othernet.
 
 Share one creation
 ------------------

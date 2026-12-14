@@ -38,10 +38,14 @@ test('only a local approval authorizes a browser, replacing or expiring it relea
 
 test('personal browser can use only its approved CLI for models and pages, and disconnect leaves official login alone',async t=>{
  const path=database()
- let uses=0
+ let uses=0,unavailable=false
+ async function status(){
+  if(unavailable)throw Error('private diagnostic')
+  return {connected:true}
+ }
  const server=makeServer(undefined,{path,
   codex:()=>({status:async()=>({connected:false}),close(){}}),
-  installedCodex:()=>({status:async()=>({connected:true}),models:async()=>['fixture'],complete:async()=>{uses++;return {text:'fixture page'}},close(){}})
+  installedCodex:()=>({status,models:async()=>['fixture'],complete:async()=>{uses++;return {text:'fixture page'}},close(){}})
  })
  server.listen(0,'127.0.0.1')
  await once(server,'listening')
@@ -67,12 +71,20 @@ test('personal browser can use only its approved CLI for models and pages, and d
  pairBrowser(path,first.browserId)
  assert.equal((await a('codex/status')).installed,true)
  assert.equal((await b('codex/status')).connected,false)
+ assert.ok((await a('codex/cancel',{expectedUserId:''})).ok)
+ assert.ok((await a('codex/logout',{installed:false})).error)
+ assert.equal((await a('codex/status')).installed,true)
  const config={provider:'codex',access:'oauth',model:'fixture'}
  assert.deepEqual((await a('models',{config})).models,['fixture'])
  const task={config,system:'website',purpose:'page',prompt:'A page',id:'fixture-id'}
  assert.equal((await a('complete',task)).text,'fixture page')
  assert.equal(uses,1)
- assert.ok((await a('codex/logout')).ok)
+ unavailable=true
+ const problem=await a('codex/status')
+ assert.ok(problem.installed&&!problem.connected)
+ assert.match(problem.message,/disconnect this browser/i)
+ assert.doesNotMatch(JSON.stringify(problem),/private diagnostic/)
+ assert.ok((await a('codex/logout',{installed:true})).ok)
  assert.equal((await a('codex/status')).connected,false)
  pairBrowser(path,first.browserId)
  await a('network/register',{personal:true,handle:'coffee',password:'private-fixture',agree:true})

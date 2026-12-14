@@ -16,6 +16,7 @@ const invalidAnswer = 'Codex did not return a complete text answer.';
 const tooLarge = 'The Codex answer exceeded Othernet’s size limit. Try asking for a shorter result.';
 const filtered = 'Codex reported a content filter or refusal. No partial response was applied.';
 const disabled = 'Codex needs a private local profile.';
+const signInFailed = 'ChatGPT sign-in did not finish. Start again and complete the sign-in in your browser.';
 
 // Only map explicit codes. Error messages may include prompts, credentials or paths.
 function failure(error, fallback = interrupted) {
@@ -132,7 +133,7 @@ function session(home, launch, closed) {
     waiting.get(msg.id)?.(msg.result, msg.error || !msg.result
       ? failure(msg.error, 'Othernet could not complete the request through Codex. Check the CLI version, sign-in and selected model.') : null);
   });
-  const ready = call('initialize', { clientInfo: { name: 'othernet', title: 'Othernet', version: '1.0.0' } })
+  const ready = call('initialize', { clientInfo: { name: 'othernet', title: 'Othernet', version: '1.1.1' } })
     .then(() => send({ method: 'initialized', params: {} }))
     .catch(err => { close(); throw err; });
   return { cwd, ready, call, close, events };
@@ -142,7 +143,14 @@ function checkedUrl(raw) {
   if (typeof raw !== 'string' || !URL.canParse(raw)) return;
   const url = new URL(raw);
   if (!['https://auth.openai.com','https://chatgpt.com'].includes(url.origin) || url.username || url.password || url.hash) return;
-  if ([...url.searchParams.keys()].some(key => /^(?:(?:access|refresh|id)_token|token|api_key|client_secret|code_verifier)$/i.test(key))) return;
+  if ([...url.searchParams.keys()].some(key => /^(?:(?:access|refresh|id)_token|token|api_key|client_secret|code_verifier|code)$/i.test(key))) return;
+  // Only forward a PKCE authorization request. Codex owns the verifier, state
+  // validation and callback. Othernet never needs a returned code or token.
+  for (const key of ['state','code_challenge','code_challenge_method']) {
+    const values = url.searchParams.getAll(key);
+    if (values.length !== 1 || !values[0].trim()) return;
+  }
+  if (url.searchParams.get('code_challenge_method') !== 'S256') return;
   const redirect = url.searchParams.getAll('redirect_uri');
   if (redirect.length !== 1 || !URL.canParse(redirect[0])) return;
   const back = new URL(redirect[0]);
@@ -230,13 +238,22 @@ async function generate(client, model, { system, prompt, maxTokens, signal }) {
 }
 
 export function createCodexBridge({ home, launch = start } = {}) {
-  let client, pending, busy = false;
+  let client, pending, starting, loginFailed = false, busy = false;
   async function connect() {
     if (!home || !isAbsolute(home)) throw new Error(disabled);
     if (!client) {
-      client = session(home, launch, () => { client = pending = undefined; });
+      client = session(home, launch, () => {
+        if (pending) loginFailed = true;
+        client = pending = undefined;
+      });
       client.events.on('notification', (method, data) => {
-        if (method === 'account/login/completed' && data.loginId === pending) pending = undefined;
+        if (method !== 'account/login/completed' || !data.loginId) return;
+        // A completion can arrive in the same stdout chunk as the start reply,
+        // before the awaiting caller gets its login ID. Never retain raw errors.
+        if (starting) starting.set(data.loginId, data.success === true);
+        if (data.loginId !== pending) return;
+        pending = undefined;
+        loginFailed = data.success !== true;
       });
     }
     const current = client;
@@ -244,7 +261,12 @@ export function createCodexBridge({ home, launch = start } = {}) {
     return current;
   }
   async function signedIn(c) {
-    return (await c.call('account/read', { refreshToken: false })).account?.type === 'chatgpt';
+    const connected = (await c.call('account/read', { refreshToken: false })).account?.type === 'chatgpt';
+    if (connected) {
+      loginFailed = false;
+      pending = undefined;
+    }
+    return connected;
   }
   async function exclusive(fn) {
     if (busy) throw new Error('Wait for the current Codex request to finish.');
@@ -255,26 +277,49 @@ export function createCodexBridge({ home, launch = start } = {}) {
   async function requireLogin(c) {
     if (!(await signedIn(c))) throw new Error('Connect your ChatGPT account in Models first.');
   }
+  async function cancelPending(c) {
+    if (pending) {
+      await c.call('account/login/cancel', { loginId: pending });
+      pending = undefined;
+      loginFailed = false;
+    }
+    return { ok: true };
+  }
   return {
     async status() {
       const connected = await signedIn(await connect());
+      if (!connected && loginFailed) return { connected, pending: false, message: signInFailed };
       return { connected, pending: !connected && !!pending };
     },
     login: () => exclusive(async c => {
       if (pending) throw new Error('Finish or cancel the current ChatGPT sign-in first.');
       if (await signedIn(c)) throw new Error('ChatGPT is already connected.');
-      const reply = await c.call('account/login/start', { type: 'chatgpt' });
-      const authUrl = checkedUrl(reply.authUrl);
-      if (reply.type !== 'chatgpt' || !reply.loginId || !authUrl) {
-        c.close();
-        throw new Error('Codex did not provide an official sign-in link. Update the CLI.');
+      loginFailed = false;
+      starting = new Map();
+      try {
+        const reply = await c.call('account/login/start', { type: 'chatgpt' });
+        const authUrl = checkedUrl(reply.authUrl);
+        if (reply.type !== 'chatgpt' || typeof reply.loginId !== 'string' || !reply.loginId || !authUrl) {
+          c.close();
+          throw new Error('Codex did not provide an official sign-in link. Update the CLI.');
+        }
+        if (starting.get(reply.loginId) === false) {
+          loginFailed = true;
+          throw new Error(signInFailed);
+        }
+        if (!starting.has(reply.loginId)) pending = reply.loginId;
+        return { authUrl };
+      } finally {
+        starting = undefined;
       }
-      pending = reply.loginId;
-      return { authUrl };
     }),
+    // Cancellation can race a successful browser callback. Never turn a
+    // late cancel into a logout, even when the login ID is already gone.
+    cancel: () => pending ? exclusive(cancelPending) : Promise.resolve({ ok: true }),
     logout: () => exclusive(async c => {
-      if (pending) await c.call('account/login/cancel', { loginId: pending });
+      if (pending) return cancelPending(c); // Older UIs used logout to cancel.
       await c.call('account/logout');
+      loginFailed = false;
       c.close();
       return { ok: true };
     }),

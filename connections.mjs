@@ -2,6 +2,7 @@
 // credentials, execute tools, follow redirects, retry or change accounts.
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
+import { assertApiKey } from './public/api-key.mjs';
 import { goEndpoint, goFormat, goRoot } from './public/go-catalog.mjs';
 
 const providers = {
@@ -91,9 +92,8 @@ function headers(config, dest, listing) {
       throw new Error('Keyless access is only available on local custom endpoints with an empty key field.');
     }
   } else {
-    if (access !== 'api' || typeof key !== 'string' || !/^[!-~]{1,4096}$/.test(key)) {
-      throw new Error('Choose API access and supply a valid key for this connection.');
-    }
+    if (access !== 'api') throw new Error('Choose API access for this connection.');
+    assertApiKey(key);
     if (messages && provider !== 'go') headers['x-api-key'] = key;
     else headers.authorization = 'Bearer ' + key;
   }

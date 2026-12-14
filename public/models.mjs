@@ -1,4 +1,5 @@
 import {goModels,goEndpoint} from './go-catalog.mjs';
+import {assertApiKey} from './api-key.mjs';
 
 // Provider suggestions checked 2026-12-13. Connected accounts supply live lists.
 const codexModels=[
@@ -485,7 +486,7 @@ function canRefresh(d){
 
 export function initModels({request,onChange,onClose}){
   let context,storageKey,state,draft,library,busy=false,controller,savedVersion;
-  let loginTimer,signInLink='',connected=false;
+  let loginTimer,signInLink='',connected=false,loginCheck;
   const catalogs=new Map(),updates=new Map(),failures=new Map(),temporary=new Map();
   const checked=new Set();
   const dialog=document.createElement('dialog');
@@ -493,7 +494,7 @@ export function initModels({request,onChange,onClose}){
   dialog.setAttribute('aria-labelledby','om-heading');
   dialog.innerHTML=
     '<div class="om-inner">'+
-      '<header><div><h2 id="om-heading">Model connections</h2><p>Choose who writes for you and who brings the residents to life.</p></div>'+
+      '<header><div><h2 id="om-heading">Model connections</h2><p id="om-intro"></p></div>'+
       '<button type="button" class="om-close" aria-label="Close model connections" data-close>×</button></header>'+
       '<div class="om-view">'+
         '<details class="om-saved"><summary>Saved connections</summary><div id="om-library"></div></details>'+
@@ -511,7 +512,8 @@ export function initModels({request,onChange,onClose}){
   async function send(path,data={}){
     const {signal}=controller;
     // Another tab can change the signed-in account between opening and saving.
-    if(path.startsWith('/api/key')||path==='/api/models')data={...data,expectedUserId:context.userId};
+    if(path.startsWith('/api/key')||path==='/api/models'||path.startsWith('/api/codex/'))
+      data={...data,expectedUserId:context.userId};
     const answer=await request(path,data,signal);
     signal.throwIfAborted();
     return answer;
@@ -589,7 +591,7 @@ export function initModels({request,onChange,onClose}){
     controller?.abort();
     controller=new AbortController();
     if(dialog.open){clearSecrets();dialog.close()}
-    clearTimeout(loginTimer);connected=false;signInLink='';
+    clearTimeout(loginTimer);connected=false;signInLink='';loginCheck=null;
     catalogs.clear();updates.clear();failures.clear();temporary.clear();checked.clear();
     context=next;
     storageKey='othernet:connections:2:'+(shared?'shared:':'')+(userId||'guest');
@@ -597,6 +599,7 @@ export function initModels({request,onChange,onClose}){
     try{
       const cache=JSON.parse(localStorage.getItem(storageKey+':lists')||'{}');
       for(const d of state.profiles){
+        if(d.access==='oauth')continue;
         const k=catalogKey(d),entry=cache[k];
         if(!entry||!Array.isArray(entry.ids)||!Number.isFinite(entry.time)||entry.time>Date.now())continue;
         const rows=catalogRows(d,entry.ids);
@@ -611,6 +614,7 @@ export function initModels({request,onChange,onClose}){
   function cacheLists(){
     const cache={};
     for(const d of state.profiles){
+      if(d.access==='oauth')continue;
       const k=catalogKey(d),entry=catalogs.get(k);
       if(entry)cache[k]={ids:entry.rows.map(([v])=>v),time:entry.time};
     }
@@ -643,6 +647,9 @@ export function initModels({request,onChange,onClose}){
     }catch{savedVersion=undefined}
     library=state.profiles.map(c=>({...c}));
     draft={human:{...current('human')},cast:{...current('cast')}};
+    find('#om-intro').innerHTML=context.shared?
+      'Online generation uses API keys. <a href="https://othernet.jeffkazzee.dev/#/download" target="_blank" rel="noopener noreferrer">Download Othernet</a> for ChatGPT through Codex or a manual Claude Code handoff.':
+      'Choose who writes for you and who brings the residents to life.';
     const who=context.userId?(context.handle?'Signed in as @'+context.handle:'Signed in'):'Guest';
     find('#om-privacy').textContent=who+' · '+(context.shared?
       'This host processes your key and prompts. Save checks new keys without generating content. Provider charges may apply when you generate.':
@@ -661,7 +668,10 @@ export function initModels({request,onChange,onClose}){
       find('.om-pair').append(section);
       for(const [value,[label]] of Object.entries(providers)){
         if((context.shared&&isCustom(value))||(value==='go'&&key==='cast'))continue;
-        id(key).add(new Option(label,value));
+        // Keep existing key references working, without advertising a subscription on a shared host.
+        if(context.shared&&isAgent(value)&&!library.some(p=>p.provider===value))continue;
+        const apiName=value==='cc'?'Anthropic API (saved)':'OpenAI API (saved)';
+        id(key).add(new Option(context.shared&&isAgent(value)?apiName:label,value));
       }
       id(key).onchange=()=>{
         const d=fresh(id(key).value);
@@ -728,14 +738,16 @@ export function initModels({request,onChange,onClose}){
     const api=d.access==='api'||custom,oauth=d.access==='oauth';
     const input=(label,prop,placeholder,limit)=>'<label>'+label+'<input id="oe-'+key+'-'+prop+'" type="text" autocomplete="off" spellcheck="false" maxlength="'+
       limit+'" placeholder="'+clean(placeholder)+'" value="'+clean(d[prop])+'"></label>';
-    const access=[['plan',p==='cc'?'Claude plan · Handoff':'Handoff'],['api','API key']];
+    const access=[['plan','Manual handoff'],['api','API key']];
     if(p==='codex'&&context.localAI)access.unshift(['oauth','ChatGPT']);
     id(key).value=p;
     const box=id(key+'-fields');
     const link=providers[p][2];
     const keyLabel=p==='go'?'Go workspace key':p==='codex'?'OpenAI API key':p==='cc'?'Anthropic API key':'API key';
     box.innerHTML=
-      '<div class="om-chooser">'+
+      (agent&&!context.shared?choice('Access','access',access,d.access):'')+
+      (oauth?'<div class="om-login" id="oe-'+key+'-login"><span role="status">Checking Codex on this computer…</span></div>':'')+
+      '<div class="om-chooser" id="oe-'+key+'-chooser" '+(oauth?'hidden':'')+'>'+
         '<div><label for="oe-'+key+'-model">Model</label>'+
           '<button type="button" class="om-filter" id="oe-'+key+'-find" aria-controls="oe-'+key+'-filter" aria-expanded="false" '+(p==='offline'?'hidden':'')+'>Filter</button></div>'+
         '<input id="oe-'+key+'-filter" type="search" aria-label="Filter '+roleName(key).toLowerCase()+' models" placeholder="Filter by name or ID" autocomplete="off" hidden>'+
@@ -743,7 +755,6 @@ export function initModels({request,onChange,onClose}){
         '<label id="oe-'+key+'-manual-wrap" hidden>Custom model ID<input autocomplete="off" spellcheck="false" id="oe-'+key+'-manual" maxlength="180" placeholder="my-model"></label>'+
         '<code id="oe-'+key+'-exact"></code>'+
       '</div>'+
-      (agent&&!context.shared?choice('Access','access',access,d.access):'')+
       (custom?input('Base URL','baseUrl',p==='customoa'?'http://localhost:8080/v1':'https://gateway.example',260)+
         choice('Authentication','access',[['api','API key'],['none','Local · No key']],d.access):'')+
       (d.access==='api'?'<div class="om-key"><div><label for="oe-'+key+'-secret">'+keyLabel+'</label>'+
@@ -756,7 +767,6 @@ export function initModels({request,onChange,onClose}){
         '<div class="om-storage"><label class="om-consent" '+(context.userId?'':'hidden')+'><input id="oe-'+key+'-remember" type="checkbox" autocomplete="off" '+
         'aria-describedby="oe-'+key+'-retention">Remember key on this device</label>'+
         '<p id="oe-'+key+'-retention"></p></div></div>':'')+
-      (oauth?'<div class="om-login" id="oe-'+key+'-login"></div>':'')+
       (key==='human'&&d.access==='api'&&!custom?'<label class="om-consent"><input id="oe-api-browse" type="checkbox" autocomplete="off">Generate new addresses and links I click without asking each time. Each new page sends context to my provider and may cost money.</label>':'')+
       (api||oauth?'<div class="om-list"><span id="oe-'+key+'-updated" role="status"></span>'+
         '<button type="button" class="om-refresh" id="oe-'+key+'-refresh">Refresh models</button></div>':'')+
@@ -833,10 +843,10 @@ export function initModels({request,onChange,onClose}){
     modelPicker(key);
     if(oauth)checkLogin();
     if(api){
-      if(d.keyId)checkKey(key,d).catch(()=>{
+      if(d.keyId)checkKey(key,d).catch(error=>{
         if(draft?.[key]===d&&d.keyId){
           const status=id(key+'-status');
-          status.textContent='Could not check key. Try again.';
+          status.textContent=error.code==='credential'?error.message:'Could not check key. Try again.';
           status.classList.add('om-warning');
         }
       });
@@ -880,6 +890,15 @@ export function initModels({request,onChange,onClose}){
     if(!label)return;
     const d=draft[key],k=catalogKey(d),entry=catalogs.get(k);
     const error=failures.get(k)?.message;
+    if(d.access==='oauth'){
+      label.parentElement.hidden=!connected;
+      id(key+'-chooser').hidden=!connected||!entry;
+      label.textContent=updates.has(k)?'Checking Codex models…':error||
+        (entry?'Available through Codex':'Waiting for the Codex model list…');
+      label.classList.toggle('om-warning',!!error);
+      id(key+'-refresh').disabled=updates.has(k);
+      return;
+    }
     const time=entry&&new Date(entry.time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
     label.textContent=updates.has(k)?'Checking models…':error?
       (time?'Saved list · '+time+'. ':'Suggestions only. ')+error:
@@ -895,6 +914,11 @@ export function initModels({request,onChange,onClose}){
     const typ=id(key+'-filter'),findModel=id(key+'-find'),select=id(key+'-model');
     const manual=id(key+'-manual'),manualWrap=id(key+'-manual-wrap'),details=id(key+'-exact');
     const exists=value=>rows.some(([id])=>value===id);
+    if(d.access==='oauth'){
+      d.manual=false;
+      // Only default a brand new connection. A saved model must be changed explicitly.
+      if(live&&!d.id&&!exists(d.model))d.model=live[0][0];
+    }
     const missing=live&&!exists(d.model)&&!d.manual;
     const list=missing?[[d.model,'Unlisted · '+d.model],...rows]:rows;
     let selected=!d.manual&&(exists(d.model)||missing)?d.model:'';
@@ -912,7 +936,14 @@ export function initModels({request,onChange,onClose}){
       if(p==='offline'){
         note.textContent=key==='human'?'Try the built-in editor for free. Choose a provider above for open-ended prompts.':'Residents follow local story rules. Choose a model here to write their dialogue.';
       }else if(d.access==='plan'){
-        note.textContent='Choose a model with /model in '+(p==='cc'?'Claude Code':'Codex')+' and paste your draft back here. The list above is a guide.';
+        note.textContent=(p==='cc'?'Open Claude Code and use /login there if needed. ':'Open Codex. ')+
+          'Choose a model with /model, copy the task there and paste the draft back here. The list is a guide.';
+        if(p==='cc'){
+          const help=document.createElement('a');
+          help.href='https://code.claude.com/docs/en/authentication';
+          help.target='_blank';help.rel='noopener noreferrer';help.textContent=' Claude Code sign-in ↗';
+          note.append(help);
+        }
       }else if(d.access==='oauth'){
         note.textContent='Use your own ChatGPT account through Codex on this computer. Sign out here before sharing this browser.'+
           (!context.userId?' Guest connections belong to this browser. A local profile keeps a separate sign-in.':'');
@@ -931,7 +962,7 @@ export function initModels({request,onChange,onClose}){
       const filtered=q?list.filter(([value,label])=>fold(value).includes(q)||fold(label).includes(q)):list;
       const options=filtered.map(([value,label])=>new Option(label,value));
       if(!filtered.length){const blank=new Option('No matching models','');blank.disabled=true;options.push(blank)}
-      if(p!=='offline')options.push(new Option('Enter custom model ID…','@manual'));
+      if(p!=='offline'&&d.access!=='oauth')options.push(new Option('Enter custom model ID…','@manual'));
       select.replaceChildren(...options);
       select.value=(!q&&!selected)?'@manual':(filtered.some(([v])=>v===selected)?selected:filtered[0]?.[0]||'');
       findModel.textContent=typ.hidden?'Filter ('+rows.length+')':'Clear ('+filtered.length+')';
@@ -963,7 +994,7 @@ export function initModels({request,onChange,onClose}){
       area.replaceChildren();
       const status=document.createElement('span');
       status.setAttribute('role','status');
-      status.textContent=message||(installed?(connected?'Connected to ChatGPT through Codex on this computer.':'Sign in to Codex on this computer or disconnect this browser.'):connected?'Connected with ChatGPT':pending?'Finish sign-in in your browser.':'Codex is ready. Sign in with your ChatGPT account.');
+      status.textContent=message||(installed?(connected?'Connected to ChatGPT through Codex on this computer.':'Sign in to Codex on this computer or disconnect this browser.'):connected?'Connected with ChatGPT':pending?'Finish sign-in in the OpenAI tab, then return here.':'Sign in with ChatGPT through the Codex CLI. Your plan limits apply.');
       area.append(status);
       if(browserId){
         const pair=document.createElement('details')
@@ -984,6 +1015,11 @@ export function initModels({request,onChange,onClose}){
         input.onchange=()=>{draft[key].browse=input.checked}
         area.append(row)
       }
+      if(!connected&&(installed||pending||message)){
+        const again=document.createElement('button');
+        again.type='button';again.textContent='Check sign-in';again.onclick=checkLogin;
+        area.append(again);
+      }
       if(!pending&&!connected){
         const help=document.createElement('a');
         help.href='https://developers.openai.com/codex/cli/';
@@ -1001,43 +1037,69 @@ export function initModels({request,onChange,onClose}){
       button.onclick=()=>run(async()=>{
         clearTimeout(loginTimer);
         if(installed||connected||pending){
-          await send('/api/codex/logout');
+          loginCheck=null;
+          await send(pending?'/api/codex/cancel':'/api/codex/logout',{installed:!!installed});
           connected=false;signInLink='';
           const k=catalogKey(draft[key]);
-          catalogs.delete(k);cacheLists();refreshVisible(k,true);
+          updates.delete(k);failures.delete(k);catalogs.delete(k);cacheLists();refreshVisible(k,true);
           await checkLogin();
           return;
         }
-        const {authUrl}=await send('/api/codex/login');
-        const url=new URL(authUrl);
-        if(!['https://auth.openai.com','https://chatgpt.com'].includes(url.origin)||url.username||url.password)
-          throw Error('Codex returned an unexpected sign-in address.');
-        signInLink=url.href;
-        loginUi({pending:true});
-        window.open(signInLink,'_blank','noopener,noreferrer');
-        loginTimer=setTimeout(checkLogin,2500);
+        // Reserve the tab during the click, before a slow CLI startup consumes user activation.
+        // Sever the opener while it is still a same-origin blank document.
+        let popup;
+        try{
+          popup=window.open('about:blank','_blank');
+          if(popup){
+            popup.opener=null;
+            popup.document.title='Connecting to ChatGPT';
+            popup.document.body.textContent='Waiting for Codex to start secure sign-in…';
+          }
+        }catch{popup?.close();popup=null}
+        try{
+          const {authUrl}=await send('/api/codex/login');
+          const url=new URL(authUrl);
+          if(!['https://auth.openai.com','https://chatgpt.com'].includes(url.origin)||url.username||url.password||url.hash)
+            throw Error('Codex returned an unexpected sign-in address.');
+          signInLink=url.href;
+          loginUi({pending:true});
+          loginTimer=setTimeout(checkLogin,2500);
+          if(popup&&!popup.closed)popup.location.replace(signInLink);
+        }catch(error){
+          popup?.close();
+          throw error;
+        }
       });
       area.append(button);
-      id(key+'-refresh').hidden=!connected;
+      listStatus(key);
     }
   }
-  let checking=false;
   async function checkLogin(){
-    if(checking||!draft||!roles.some(k=>draft[k].access==='oauth'))return;
-    checking=true;
+    if(loginCheck||!draft||!roles.some(k=>draft[k].access==='oauth'))return;
+    const check=loginCheck={};
     clearTimeout(loginTimer);
     const instance=controller;
     try{
       const data=await send('/api/codex/status');
-      if(!draft||!roles.some(k=>draft[k].access==='oauth'))return;
+      if(loginCheck!==check||!draft||!roles.some(k=>draft[k].access==='oauth'))return;
+      const fresh=data.connected&&!connected;
       connected=Boolean(data.connected);
       if(!data.pending)signInLink='';
+      const profile=roles.map(k=>draft[k]).find(d=>d.access==='oauth');
+      const k=catalogKey(profile);
+      if(fresh||!connected){
+        // Never carry model access or a discovery failure across Codex sessions.
+        updates.delete(k);failures.delete(k);catalogs.delete(k);
+      }
       loginUi(data);
       if(data.pending)loginTimer=setTimeout(checkLogin,2500);
-      if(connected)for(const k of roles)if(draft[k].access==='oauth')autoRefresh(draft[k]);
+      if(connected)autoRefresh(profile);
     }catch(e){
-      if(!instance.signal.aborted)loginUi({message:e.message||'Could not reach Codex.'});
-    }finally{checking=false}
+      if(instance.signal.aborted||loginCheck!==check)return;
+      connected=false;
+      loginUi({message:e.message||'Could not reach Codex.',pending:!!signInLink});
+      if(signInLink&&!['account','session'].includes(e.code))loginTimer=setTimeout(checkLogin,5000);
+    }finally{if(loginCheck===check)loginCheck=null}
   }
   async function checkKey(key,d){
     const {keyId}=d;
@@ -1089,15 +1151,22 @@ export function initModels({request,onChange,onClose}){
     renderLibrary();onChange?.();
     if(status==='absent')report('This key was already absent. Its local reference has been cleared.');
   }
-  async function authorize(key){
+  async function authorize(key,refreshing=false){
     const d=draft[key];
     if(d.access==='oauth'){
       if(!(await send('/api/codex/status')).connected)throw Error('Finish signing in with ChatGPT or choose a different access method.');
+      if(!refreshing){
+        const k=catalogKey(d);
+        if(!catalogs.has(k)||updates.has(k)||failures.has(k))await discover(d);
+        if(!catalogs.get(k)?.rows.some(([id])=>id===d.model))
+          throw Error('Choose a model available in your current Codex account.');
+      }
       return;
     }
     if(d.access!=='api')return;
     const field=id(key+'-secret');
     if(field.value.trim()){
+      assertApiKey(field.value.trim());
       // Refresh and "Use my prompt connection" may run before Save. Stage new
       // keys in memory until Save has validated *both* roles.
       const {keyId}=await send('/api/key',{config:profile(d),key:field.value.trim(),remember:false});
@@ -1112,7 +1181,7 @@ export function initModels({request,onChange,onClose}){
       status.textContent='Temporary key · Save to finish';status.classList.remove('om-warning');
       retention(key,false);
     }else if(!await checkKey(key,d)){
-      throw Error(roleName(key)+' connection needs an API key.');
+      throw Error(roleName(key)+' connection needs an API key. Enter one or choose Othernet · Offline for this role.');
     }
   }
   function validate(key,refreshing=false){
@@ -1129,7 +1198,8 @@ export function initModels({request,onChange,onClose}){
     d.model=value;
     const catalog=catalogs.get(catalogKey(d));
     if(catalog&&sel.value!=='@manual'&&!catalog.rows.some(([v])=>v===d.model))
-      throw Error('The selected model is unlisted. Choose a listed model or confirm a custom ID.');
+      throw Error(d.access==='oauth'?'Choose a model available in your current Codex account.':
+        'The selected model is unlisted. Choose a listed model or confirm a custom ID.');
   }
   function refreshVisible(k,changed=false){
     if(!draft||!dialog.open)return;
@@ -1145,17 +1215,17 @@ export function initModels({request,onChange,onClose}){
     if(updates.has(k))return updates.get(k);
     if(publicList(config))config.keyId='';
     const task=send('/api/models',{config}).then(({models})=>{
-      if(instance.signal.aborted)return;
+      if(instance.signal.aborted||updates.get(k)!==task)return;
       const rows=catalogRows(config,models);
-      if(!rows.length)throw Error('No model IDs returned. Enter an ID manually.');
+      if(!rows.length)throw Error(config.access==='oauth'?'No Codex models found. Check your plan or sign in again.':'No model IDs returned. Enter an ID manually.');
       catalogs.set(k,{rows,time:Date.now()});
       failures.delete(k);cacheLists();
       refreshVisible(k,true);
     }).catch(e=>{
-      if(!instance.signal.aborted)failures.set(k,{time:Date.now(),message:e.message||'Refresh unavailable.'});
+      if(!instance.signal.aborted&&updates.get(k)===task)failures.set(k,{time:Date.now(),message:e.message||'Refresh unavailable.'});
       throw e;
     }).finally(()=>{
-      if(instance.signal.aborted)return;
+      if(instance.signal.aborted||updates.get(k)!==task)return;
       updates.delete(k);refreshVisible(k);
     });
     updates.set(k,task);
@@ -1171,13 +1241,14 @@ export function initModels({request,onChange,onClose}){
   async function refresh(key){
     const d=draft[key];
     validate(key,true);
-    if(!publicList(d)||(d.provider==='go'&&id(key+'-secret').value.trim()))await authorize(key);
+    if(!publicList(d)||(d.provider==='go'&&id(key+'-secret').value.trim()))await authorize(key,true);
     await discover(d);
     if(id(key+'-manual-wrap').hidden)modelPicker(key);
   }
   function updateActive(){
     if(document.visibilityState!=='visible')return;
-    for(const key of roles)autoRefresh(current(key));
+    for(const key of roles)if(current(key).access!=='oauth')autoRefresh(current(key));
+    if(signInLink&&dialog.open)checkLogin();
   }
   // Check active connections while the page is in use. No generation or
   // retries of a generation are part of catalog discovery.
@@ -1338,6 +1409,7 @@ export function initModels({request,onChange,onClose}){
     if(dialog.open)return;
     checked.clear();
     clearTimeout(loginTimer);
+    loginCheck=null;connected=false;signInLink='';
     clearSecrets();
     for(const [keyId,config] of temporary){
       if(!state.profiles.some(p=>p.keyId===keyId))send('/api/key/forget',{config}).catch(()=>{});
